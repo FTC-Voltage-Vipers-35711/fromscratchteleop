@@ -43,6 +43,47 @@ public class Tuning extends SelectableOpMode {
     static boolean zpaAborted;
     static final double TUNER_TIMEOUT_SECONDS = 5.0;
 
+    // Belt drive slips if power steps to 1.0 instantly, so everything ramps 0 -> 1.
+    // ponytail: linear ramp, raise if belts still slip, lower if the run is too short to settle.
+    static final double RAMP_SECONDS = Ramp.SECONDS;
+
+    /** Power 0..1 that climbs linearly from the moment the tuner clock started. */
+    static double rampPower() {
+        return Ramp.power();
+    }
+
+    /** Path-following tuners ignore setTeleOpDrive, so ramp their power cap instead. */
+    static void rampFollowPower() {
+        follower.setMaxPower(rampPower());
+        if (telemetryM != null) telemetryM.debug("ramp power (0->1 over " + RAMP_SECONDS + " s)", rampPower());
+    }
+
+    /** Zero pose/heading and start the ramp clock. Robot's current facing becomes field +X. */
+    static void preparePathTuner() {
+        zeroPoseAndStartClock();
+        follower.setMaxPower(0);
+    }
+
+    // Slew state for joystick driving (LocalizationTest): limits change in power per second.
+    static double slewF, slewS, slewT;
+    static long slewNano;
+
+    private static double slew(double cur, double target, double step) {
+        return cur + Math.max(-step, Math.min(step, target - cur));
+    }
+
+    /** Joystick mecanum drive with ramp on forward, strafe AND turn (belts slip on a power step). */
+    static void joystickDrive(double f, double s, double t) {
+        long now = System.nanoTime();
+        double dt = slewNano == 0 ? 0 : Math.min((now - slewNano) / 1e9, 0.1);
+        slewNano = now;
+        double step = dt / RAMP_SECONDS;
+        slewF = slew(slewF, f, step);
+        slewS = slew(slewS, s, step);
+        slewT = slew(slewT, t, step);
+        follower.setTeleOpDrive(slewF, slewS, slewT, true);
+    }
+
     static double tunerSeconds() {
         return (System.nanoTime() - tunerStartNano) / 1e9;
     }
@@ -51,6 +92,7 @@ public class Tuning extends SelectableOpMode {
     static void zeroPoseAndStartClock() {
         follower.setPose(new Pose(0, 0, 0));
         tunerStartNano = System.nanoTime();
+        Ramp.reset();
         prevSpeedX = 0;
         prevSpeedY = 0;
         prevSpeedNano = tunerStartNano;
@@ -227,7 +269,7 @@ class LocalizationTest extends OpMode {
             follower.setPose(new com.pedropathing.geometry.Pose(0, 0, 0));
         }
 
-        follower.setTeleOpDrive(-gamepad1.left_stick_y, -gamepad1.left_stick_x, -gamepad1.right_stick_x, true);
+        Tuning.joystickDrive(-gamepad1.left_stick_y, -gamepad1.left_stick_x, -gamepad1.right_stick_x);
         follower.update();
 
         telemetryM.debug("x:" + follower.getPose().getX());
@@ -456,7 +498,7 @@ class ForwardVelocityTuner extends OpMode {
                 end = true;
                 stopRobot();
             } else {
-                follower.setTeleOpDrive(1,0,0,true);
+                follower.setTeleOpDrive(Tuning.rampPower(),0,0,true);
                 //double currentVelocity = Math.abs(follower.getVelocity().getXComponent());
                 double currentVelocity = Math.abs(follower.poseTracker.getLocalizer().getVelocity().getX());
                 velocities.add(currentVelocity);
@@ -570,7 +612,7 @@ class LateralVelocityTuner extends OpMode {
                 end = true;
                 stopRobot();
             } else {
-                follower.setTeleOpDrive(0,1,0,true);
+                follower.setTeleOpDrive(0,Tuning.rampPower(),0,true);
                 double currentVelocity = Math.abs(follower.getVelocity().dot(new Vector(1, Math.PI / 2)));
                 velocities.add(currentVelocity);
                 velocities.remove(0);
@@ -649,7 +691,7 @@ class ForwardZeroPowerAccelerationTuner extends OpMode {
         Tuning.zeroPoseAndStartClock();
         follower.startTeleopDrive(false);
         follower.update();
-        follower.setTeleOpDrive(1,0,0,true);
+        follower.setTeleOpDrive(Tuning.rampPower(),0,0,true);
     }
 
     /**
@@ -671,6 +713,7 @@ class ForwardZeroPowerAccelerationTuner extends OpMode {
         Vector heading = new Vector(1.0, follower.getPose().getHeading());
         if (!end) {
             if (!stopping) {
+                follower.setTeleOpDrive(Tuning.rampPower(),0,0,true);  // ramp, belts slip on a power step
                 double vAlong = follower.getVelocity().dot(heading);
                 telemetryM.debug("ACCELERATING speed along heading (in/s): " + vAlong + "  target: " + VELOCITY
                         + "  x:" + follower.getPose().getX() + " y:" + follower.getPose().getY()
@@ -765,7 +808,7 @@ class LateralZeroPowerAccelerationTuner extends OpMode {
         Tuning.zeroPoseAndStartClock();
         follower.startTeleopDrive(false);
         follower.update();
-        follower.setTeleOpDrive(0,1,0,true);
+        follower.setTeleOpDrive(0,Tuning.rampPower(),0,true);
     }
 
     /**
@@ -787,6 +830,7 @@ class LateralZeroPowerAccelerationTuner extends OpMode {
         Vector heading = new Vector(1.0, follower.getPose().getHeading() - Math.PI / 2);
         if (!end) {
             if (!stopping) {
+                follower.setTeleOpDrive(0,Tuning.rampPower(),0,true);  // ramp, belts slip on a power step
                 double vAlong = Math.abs(follower.getVelocity().dot(heading));
                 telemetryM.debug("ACCELERATING speed along strafe (in/s): " + vAlong + "  target: " + VELOCITY
                         + "  x:" + follower.getPose().getX() + " y:" + follower.getPose().getY()
@@ -869,6 +913,7 @@ class TranslationalTuner extends OpMode {
 
     @Override
     public void start() {
+        Tuning.preparePathTuner();
         follower.deactivateAllPIDFs();
         follower.activateTranslational();
         forwards = new Path(new BezierLine(new Pose(0,0), new Pose(DISTANCE,0)));
@@ -881,6 +926,7 @@ class TranslationalTuner extends OpMode {
     /** This runs the OpMode, updating the Follower as well as printing out the debug statements to the Telemetry */
     @Override
     public void loop() {
+        Tuning.rampFollowPower();   // belts slip on a power step
         follower.update();
         draw();
 
@@ -936,6 +982,7 @@ class HeadingTuner extends OpMode {
 
     @Override
     public void start() {
+        Tuning.preparePathTuner();
         follower.deactivateAllPIDFs();
         follower.activateHeading();
         forwards = new Path(new BezierLine(new Pose(0,0), new Pose(DISTANCE,0)));
@@ -951,6 +998,7 @@ class HeadingTuner extends OpMode {
      */
     @Override
     public void loop() {
+        Tuning.rampFollowPower();   // belts slip on a power step
         follower.update();
         draw();
 
@@ -1004,6 +1052,7 @@ class DriveTuner extends OpMode {
 
     @Override
     public void start() {
+        Tuning.preparePathTuner();
         follower.deactivateAllPIDFs();
         follower.activateDrive();
         
@@ -1028,6 +1077,7 @@ class DriveTuner extends OpMode {
      */
     @Override
     public void loop() {
+        Tuning.rampFollowPower();   // belts slip on a power step
         follower.update();
         draw();
 
@@ -1079,6 +1129,7 @@ class Line extends OpMode {
 
     @Override
     public void start() {
+        Tuning.preparePathTuner();
         follower.activateAllPIDFs();
         forwards = new Path(new BezierLine(new Pose(0,0), new Pose(DISTANCE,0)));
         forwards.setConstantHeadingInterpolation(0);
@@ -1090,6 +1141,7 @@ class Line extends OpMode {
     /** This runs the OpMode, updating the Follower as well as printing out the debug statements to the Telemetry */
     @Override
     public void loop() {
+        Tuning.rampFollowPower();   // belts slip on a power step
         follower.update();
         draw();
 

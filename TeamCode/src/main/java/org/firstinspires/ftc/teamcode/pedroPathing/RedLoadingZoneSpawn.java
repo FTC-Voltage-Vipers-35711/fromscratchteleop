@@ -101,6 +101,7 @@ public abstract class RedLoadingZoneSpawn extends OpMode {
     public void autonomousPathUpdate() {
         switch (pathState) {
             case DRIVE_STARTPOS_MIDPOS:
+                Ramp.reset();
                 follower.followPath(driveStartToMid, true);
                 setPathState(PathState.WAIT_FOR_PATH_1);
                 break;
@@ -118,6 +119,7 @@ public abstract class RedLoadingZoneSpawn extends OpMode {
                 break;
 
             case DRIVE_MIDPOS_ENDPOS:
+                Ramp.reset();
                 follower.followPath(driveMidToEnd, true);
                 setPathState(PathState.WAIT_FOR_PATH_2);
                 break;
@@ -156,6 +158,7 @@ public abstract class RedLoadingZoneSpawn extends OpMode {
 
     @Override
     public void init_loop() {
+        Ramp.apply(follower);
         follower.update();
         telemetry.addData("Alliance", isBlue() ? "BLUE (mirrored)" : "RED");
         telemetry.addData("x", follower.getPose().getX());
@@ -172,6 +175,7 @@ public abstract class RedLoadingZoneSpawn extends OpMode {
 
     @Override
     public void loop() {
+        Ramp.apply(follower);
         follower.update();
         autonomousPathUpdate();
 

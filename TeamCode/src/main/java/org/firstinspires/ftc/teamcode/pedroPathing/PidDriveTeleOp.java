@@ -23,16 +23,24 @@ import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
  *   left bumper = slow mode        A = reset pose + heading target to 0
  *
  * All gains are public static, so they can be edited live in Panels.
+ *
+ * TUNING STATUS (11-14): autonomous + every Pedro tuner is tuned and verified — clean runs.
+ * The heading-hold PID in this TeleOp is the one thing still open: it settles without hunting,
+ * but HEADING_KP / HEADING_KD / TURN_HOLD_RAMP_PER_SECOND still want a pass on the field.
+ * Everything else here works.
  */
 @Configurable
 @TeleOp(name = "PID Drive TeleOp", group = "Pedro Pathing")
 public class PidDriveTeleOp extends OpMode {
 
     // ---- Heading hold (PD). Units: radians in, motor power out. ----
-    public static double HEADING_KP = 1.2;
-    public static double HEADING_KD = 0.08;
-    public static double HEADING_MAX_POWER = 0.6;
-    public static double HEADING_DEADBAND_RAD = Math.toRadians(0.7);
+    public static double HEADING_KP = 0.8;
+    public static double HEADING_KD = 0.15;
+    public static double HEADING_MAX_POWER = 0.55;
+    public static double HEADING_DEADBAND_RAD = Math.toRadians(0.5);
+    // Deadband alone made it hunt: it dropped all correction while still spinning, then
+    // slammed back the other way. Only call it settled when it is also nearly stopped.
+    public static double HEADING_RATE_DEADBAND = 0.10;   // rad/s
 
     // ---- Cross-track line hold (P). Units: inches in, motor power out. ----
     public static double LINE_KP = 0.04;
@@ -43,6 +51,12 @@ public class PidDriveTeleOp extends OpMode {
     public static double STICK_DEADBAND = 0.06;
     public static double SLOW_MODE_SCALE = 0.4;
 
+    // ---- Belt-drive ramp: max change in drive power per second (same 0 -> 1 in 1 s as Ramp) ----
+    public static double RAMP_PER_SECOND = 1.0 / Ramp.SECONDS;
+    // Heading hold is a feedback loop; slewing its output at 1/s starved it and caused the
+    // oscillation. Stick turns keep the slow ramp, hold corrections step harder.
+    public static double TURN_HOLD_RAMP_PER_SECOND = 6.0;
+
     private enum Lock { NONE, FORWARD, STRAFE }
 
     private Follower follower;
@@ -51,6 +65,8 @@ public class PidDriveTeleOp extends OpMode {
     private double prevHeading;
     private long prevNanos;
     private double headingRate;       // rad/s, lightly filtered
+
+    private double slewForward, slewStrafe, slewTurn;   // last commanded powers after ramp
 
     private Lock lock = Lock.NONE;
     private double lockX, lockY;
@@ -95,7 +111,7 @@ public class PidDriveTeleOp extends OpMode {
         long now = System.nanoTime();
         double dt = Math.max((now - prevNanos) / 1e9, 1e-3);
         double rawRate = wrapPi(heading - prevHeading) / dt;
-        headingRate = 0.7 * headingRate + 0.3 * rawRate;
+        headingRate = 0.3 * headingRate + 0.7 * rawRate;   // light filter: heavy smoothing lags the D term
         prevHeading = heading;
         prevNanos = now;
 
@@ -119,11 +135,9 @@ public class PidDriveTeleOp extends OpMode {
             turnCmd = turn;
         } else {
             headingError = wrapPi(targetHeading - heading);
-            if (Math.abs(headingError) < HEADING_DEADBAND_RAD) {
-                turnCmd = 0;
-            } else {
-                turnCmd = HEADING_KP * headingError - HEADING_KD * headingRate;
-            }
+            boolean settled = Math.abs(headingError) < HEADING_DEADBAND_RAD
+                    && Math.abs(headingRate) < HEADING_RATE_DEADBAND;
+            turnCmd = settled ? 0 : HEADING_KP * headingError - HEADING_KD * headingRate;
             turnCmd = clamp(turnCmd, -HEADING_MAX_POWER, HEADING_MAX_POWER);
         }
 
@@ -169,11 +183,15 @@ public class PidDriveTeleOp extends OpMode {
             }
         }
 
-        follower.setTeleOpDrive(
-                clamp(forwardCmd, -1, 1),
-                clamp(strafeCmd, -1, 1),
-                clamp(turnCmd, -1, 1),
-                true);
+        // Ramp forward and strafe so belts do not slip on a power step (also on release).
+        // Turn gets the slow ramp only while you are actually steering it with the stick.
+        double driveStep = RAMP_PER_SECOND * dt;
+        double turnStep = (turning ? RAMP_PER_SECOND : TURN_HOLD_RAMP_PER_SECOND) * dt;
+        slewForward = slew(slewForward, clamp(forwardCmd, -1, 1), driveStep);
+        slewStrafe = slew(slewStrafe, clamp(strafeCmd, -1, 1), driveStep);
+        slewTurn = slew(slewTurn, clamp(turnCmd, -1, 1), turnStep);
+
+        follower.setTeleOpDrive(slewForward, slewStrafe, slewTurn, true);
 
         telemetry.addData("mode", turning ? "TURNING" : "HEADING HOLD");
         telemetry.addData("line lock", lock);
@@ -196,6 +214,10 @@ public class PidDriveTeleOp extends OpMode {
 
     private static double deadband(double v) {
         return Math.abs(v) < STICK_DEADBAND ? 0 : v;
+    }
+
+    private static double slew(double current, double target, double step) {
+        return current + clamp(target - current, -step, step);
     }
 
     private static double clamp(double v, double lo, double hi) {

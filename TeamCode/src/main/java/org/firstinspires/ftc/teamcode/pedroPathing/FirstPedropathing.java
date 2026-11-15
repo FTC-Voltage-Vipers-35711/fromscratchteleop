@@ -44,12 +44,14 @@ FirstPedropathing extends OpMode {
     public void statePathUpdate() {
         switch (pathState) {
             case DRIVE_STARTPOS_SHOOT_POS:
+                Ramp.reset();
                 follower.followPath(driveStartPosShootPos, true);
                 setPathState(PathState.SHOOT_PRELOAD);
                 break;
 
             case SHOOT_PRELOAD:
                 if (!follower.isBusy() && pathTimer.getElapsedTimeSeconds() > 5) {
+                    Ramp.reset();
                     follower.followPath(driveShootPosEndPos, true);
                     setPathState(PathState.DRIVE_SHOOTPOS_ENDPOS);
                 }
@@ -91,6 +93,7 @@ FirstPedropathing extends OpMode {
 
     @Override
     public void loop() {
+        Ramp.apply(follower);
         follower.update();
         statePathUpdate();
 

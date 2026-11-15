@@ -33,20 +33,20 @@ public class Constants {
     // =====================================================================
     public static MecanumConstants driveConstants = new MecanumConstants()
             .maxPower(1)
-            // Diagonal swap to reverse ONLY the turn direction (forward and strafe unchanged).
-            // Each physical motor keeps the direction it had before:
-            //   front_left_motor REVERSE, back_left_motor REVERSE,
-            //   front_right_motor FORWARD, back_right_motor FORWARD.
-            // To undo: put the names/directions back to the straight left/right mapping.
-            .leftFrontMotorName("back_right_motor")
+            // Names do NOT match physical corners on this robot (verified 11-14 with Motor Direction Test):
+            //   front_left_motor = front-left,  front_right_motor = BACK-left,
+            //   back_left_motor  = FRONT-right, back_right_motor  = back-right.
+            // Pedro slots point at the real corners. Each motor keeps the direction that rolls its
+            // wheel forward on +power (all four roll forward on A in Drive Mix Diagnostic).
+            .leftFrontMotorName("front_left_motor")
             .leftRearMotorName("front_right_motor")
             .rightFrontMotorName("back_left_motor")
-            .rightRearMotorName("front_left_motor")
-            .leftFrontMotorDirection(DcMotorSimple.Direction.FORWARD)   // back_right_motor
+            .rightRearMotorName("back_right_motor")
+            .leftFrontMotorDirection(DcMotorSimple.Direction.REVERSE)   // front_left_motor
             .leftRearMotorDirection(DcMotorSimple.Direction.FORWARD)    // front_right_motor
-            .rightFrontMotorDirection(DcMotorSimple.Direction.REVERSE)  // back_left_motor
-            .rightRearMotorDirection(DcMotorSimple.Direction.REVERSE)   // front_left_motor
-            .xVelocity(62)    // Forward Velocity Tuner (in/s), pods wired correctly
+            .rightFrontMotorDirection(DcMotorSimple.Direction.FORWARD)  // back_left_motor
+            .rightRearMotorDirection(DcMotorSimple.Direction.FORWARD)   // back_right_motor
+            .xVelocity(77)    // Forward Velocity Tuner (in/s), 11-14 after motor-corner fix + ramp (was 62)
             .yVelocity(47);   // Lateral Velocity Tuner (in/s); strafes ~76% of forward speed, drifts ~13 deg
 
     // =====================================================================
