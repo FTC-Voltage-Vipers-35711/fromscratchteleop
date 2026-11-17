@@ -1,16 +1,15 @@
 package org.firstinspires.ftc.teamcode.pedroPathing;
 
 /**
- * Turret hooded-shooter math + an empirical lookup table.
+ * Fixed-hood shooter math + an empirical distance -> flywheel table.
  *
- * Two ways to get hood angle and flywheel speed:
- *   1. Table (preferred): measured distance -> hood deg + RPM rows, linearly interpolated.
- *      Fill TABLE with real shots; everything else already reads from it.
- *   2. Ballistic estimate (fallback, drag ignored): exact projectile math for a hood angle
- *      or a flywheel speed. Good for a starting point, not for a real shot.
+ * The hood is a set angle (no actuator), so the only shot variable is flywheel speed.
+ *   - Table (preferred): measured distance -> RPM rows, linearly interpolated.
+ *   - Ballistic estimate (fallback, drag ignored): required surface speed for the fixed
+ *     hood angle, converted to RPM through the flywheel diameter.
  *
- * Distance comes from the Limelight tag area: d = DIST_K / sqrt(ta), where ta is the tag's
- * fraction of the image. Get DIST_K by holding a tag at a known distance and running
+ * Distance comes from the Limelight tag area: d = DIST_K / sqrt(ta). Get DIST_K by holding
+ * a tag at a known distance and running
  *   python3 tools/ll_debug.py --calibrate <inches>
  */
 public final class ShooterCalc {
@@ -21,16 +20,23 @@ public final class ShooterCalc {
     /** Calibration constant for d = DIST_K / sqrt(ta). 0 = not calibrated. */
     public static double DIST_K = 0;
 
+    // ---- Fixed hood geometry ----
+    /** Hood angle above horizontal, degrees. Measure once; it does not move. */
+    public static double HOOD_ANGLE_DEG = 45;
+    /** Height difference from the ball exit to the tag centre, inches. */
+    public static double TAG_HEIGHT_ABOVE_EXIT_IN = 12;
+    /** Flywheel diameter, inches (measure the contact surface). */
+    public static double FLYWHEEL_DIAMETER_IN = 4.0;
+
     /**
-     * Measured shots: { distance_in, hood_deg, flywheel_rpm }.
-     * Replace these placeholder rows with real data. Keep them sorted by distance.
+     * Measured shots from the real robot: { distance_in, flywheel_rpm }.
+     * Replace the placeholder rows with real data, sorted by distance.
      */
     public static double[][] TABLE = {
-            // {distance_in, hood_deg, rpm}
-            {24, 45, 3000},
-            {48, 30, 3400},
-            {72, 20, 3800},
-            {96, 15, 4200},
+            {24, 3000},
+            {48, 3400},
+            {72, 3800},
+            {96, 4200},
     };
 
     private ShooterCalc() {}
@@ -41,7 +47,29 @@ public final class ShooterCalc {
         return DIST_K / Math.sqrt(ta);
     }
 
-    /** Flywheel surface speed (in/s) needed to hit `heightIn` at `distIn` with this hood angle. */
+    /** Flywheel RPM for a distance, from the measured table. Clamps to the ends. */
+    public static double rpmForDistance(double distIn) {
+        if (TABLE == null || TABLE.length == 0 || distIn <= 0) return Double.NaN;
+        if (distIn <= TABLE[0][0]) return TABLE[0][1];
+        int last = TABLE.length - 1;
+        if (distIn >= TABLE[last][0]) return TABLE[last][1];
+        for (int i = 0; i < last; i++) {
+            double d0 = TABLE[i][0], d1 = TABLE[i + 1][0];
+            if (distIn >= d0 && distIn <= d1) {
+                double t = (distIn - d0) / (d1 - d0);
+                return TABLE[i][1] + t * (TABLE[i + 1][1] - TABLE[i][1]);
+            }
+        }
+        return TABLE[last][1];
+    }
+
+    /** Ballistic estimate of the RPM needed at the fixed hood angle. NaN if unreachable. */
+    public static double rpmForDistanceBallistic(double distIn) {
+        double v = speedForHood(distIn, TAG_HEIGHT_ABOVE_EXIT_IN, HOOD_ANGLE_DEG);
+        return rpmForSurfaceSpeed(v, FLYWHEEL_DIAMETER_IN);
+    }
+
+    /** Flywheel surface speed (in/s) to hit `heightIn` at `distIn` with this hood angle. */
     public static double speedForHood(double distIn, double heightIn, double hoodDeg) {
         double t = Math.toRadians(hoodDeg);
         double denom = 2 * Math.cos(t) * Math.cos(t) * (distIn * Math.tan(t) - heightIn);
@@ -49,7 +77,7 @@ public final class ShooterCalc {
         return Math.sqrt(G * distIn * distIn / denom);
     }
 
-    /** Hood angle (deg) for a given flywheel surface speed (in/s), low arc. NaN if unreachable. */
+    /** Hood angle (deg) for a given surface speed, low arc. NaN if unreachable. */
     public static double hoodForSpeed(double distIn, double heightIn, double speedInPerSec) {
         if (distIn <= 0 || speedInPerSec <= 0) return Double.NaN;
         double c = G * distIn * distIn / (2 * speedInPerSec * speedInPerSec);
@@ -67,30 +95,5 @@ public final class ShooterCalc {
     public static double rpmForSurfaceSpeed(double speedInPerSec, double wheelDiameterIn) {
         if (wheelDiameterIn <= 0) return Double.NaN;
         return speedInPerSec * 60.0 / (Math.PI * wheelDiameterIn);
-    }
-
-    /** Hood angle (deg) for a distance, from TABLE. Clamps to the ends. NaN if the table is empty. */
-    public static double hoodForDistance(double distIn) {
-        return lookup(distIn, 1);
-    }
-
-    /** Flywheel RPM for a distance, from TABLE. Clamps to the ends. NaN if the table is empty. */
-    public static double rpmForDistance(double distIn) {
-        return lookup(distIn, 2);
-    }
-
-    private static double lookup(double distIn, int column) {
-        if (TABLE == null || TABLE.length == 0 || distIn <= 0) return Double.NaN;
-        if (distIn <= TABLE[0][0]) return TABLE[0][column];
-        int last = TABLE.length - 1;
-        if (distIn >= TABLE[last][0]) return TABLE[last][column];
-        for (int i = 0; i < last; i++) {
-            double d0 = TABLE[i][0], d1 = TABLE[i + 1][0];
-            if (distIn >= d0 && distIn <= d1) {
-                double t = (distIn - d0) / (d1 - d0);
-                return TABLE[i][column] + t * (TABLE[i + 1][column] - TABLE[i][column]);
-            }
-        }
-        return TABLE[last][column];
     }
 }

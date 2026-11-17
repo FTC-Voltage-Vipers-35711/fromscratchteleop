@@ -26,7 +26,7 @@ public final class Turret {
     };
 
     /** Set true if the two servos are mounted facing each other and need opposite commands. */
-    public static boolean MIRROR_B = true;
+    public static boolean MIRROR_B = false;
 
     // Position mode mapping: servo value = CENTER + deg / DEG_PER_UNIT
     public static double SERVO_CENTER = 0.5;
@@ -96,6 +96,13 @@ public final class Turret {
     public double reported() {
         if (a != null) return a.getPosition();
         if (ca != null) return ca.getPower();
+        return 0;
+    }
+
+    /** Position/power of servo B, for telemetry. */
+    public double reportedB() {
+        if (b != null) return b.getPosition();
+        if (cb != null) return cb.getPower();
         return 0;
     }
 

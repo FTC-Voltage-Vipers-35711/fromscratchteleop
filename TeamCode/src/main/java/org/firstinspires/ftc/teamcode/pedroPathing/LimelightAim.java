@@ -58,16 +58,11 @@ public class LimelightAim extends OpMode {
     public static double STRAFE_KP = 0.02;
     public static double DRIVE_MAX = 0.45;
 
-    // ---- Hooded shooter ----
-    public static String HOOD_NAME = "hood";
+    // ---- Fixed-hood shooter (distance -> flywheel RPM only, see ShooterCalc) ----
     public static String SHOOTER_NAME = "shooter";
-    public static double TAG_HEIGHT_ABOVE_SHOOTER = 12;   // in, measure once
-    public static double HOOD_SERVO_DEG_PER_UNIT = 180;
-    public static double HOOD_SERVO_ZERO = 0.5;           // servo value at 0 deg
     public static double SHOOTER_RPM_AT_FULL_POWER = 6000; // measure with the flywheel free
-    public static boolean SHOOTER_CONTROL = false;        // true = also move hood + flywheel
+    public static boolean SHOOTER_CONTROL = false;         // true = also spin the flywheel
 
-    private Servo hoodServo;
     private DcMotor shooterMotor;
 
     private Limelight3A limelight;
@@ -106,9 +101,6 @@ public class LimelightAim extends OpMode {
             follower = null;
         }
 
-        try {
-            hoodServo = hardwareMap.get(Servo.class, HOOD_NAME);
-        } catch (Exception ignored) { }
         try {
             shooterMotor = hardwareMap.get(DcMotor.class, SHOOTER_NAME);
             shooterMotor.setMode(DcMotor.RunMode.RUN_USING_ENCODER);
@@ -165,17 +157,12 @@ public class LimelightAim extends OpMode {
         }
         if (follower != null) follower.setTeleOpDrive(fwd, strafe, 0, true);
 
-        // ---- Shot solution ----
+        // ---- Shot solution: fixed hood, so distance only sets flywheel speed ----
         double range = ShooterCalc.distanceFromArea(ta);
-        double hoodDeg = ShooterCalc.hoodForDistance(range);
         double shotRpm = ShooterCalc.rpmForDistance(range);
-        if (SHOOTER_CONTROL && fresh && range > 0) {
-            if (hoodServo != null && !Double.isNaN(hoodDeg)) {
-                hoodServo.setPosition(HOOD_SERVO_ZERO + hoodDeg / HOOD_SERVO_DEG_PER_UNIT);
-            }
-            if (shooterMotor != null && !Double.isNaN(shotRpm)) {
-                shooterMotor.setPower(clamp(shotRpm / SHOOTER_RPM_AT_FULL_POWER, 0, 1));
-            }
+        double ballisticRpm = ShooterCalc.rpmForDistanceBallistic(range);
+        if (SHOOTER_CONTROL && fresh && range > 0 && shooterMotor != null && !Double.isNaN(shotRpm)) {
+            shooterMotor.setPower(clamp(shotRpm / SHOOTER_RPM_AT_FULL_POWER, 0, 1));
         }
 
         // ---- Telemetry ----
@@ -198,8 +185,9 @@ public class LimelightAim extends OpMode {
         telemetry.addData("approach", approaching);
         telemetry.addLine("---- SHOT ----");
         telemetry.addData("range in", range);
-        telemetry.addData("hood deg", hoodDeg);
-        telemetry.addData("flywheel rpm", shotRpm);
+        telemetry.addData("hood (fixed) deg", ShooterCalc.HOOD_ANGLE_DEG);
+        telemetry.addData("rpm (measured table)", shotRpm);
+        telemetry.addData("rpm (ballistic)", ballisticRpm);
         telemetry.addData("dist K", ShooterCalc.DIST_K);
         telemetry.update();
     }
