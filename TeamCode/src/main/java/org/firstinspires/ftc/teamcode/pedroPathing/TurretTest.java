@@ -24,9 +24,9 @@ import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
 public class TurretTest extends OpMode {
 
     /** Jog rate for position-mode servos, degrees per second. */
-    public static double JOG_DEG_PER_SEC = 15;
+    public static double JOG_DEG_PER_SEC = 30;
     /** Jog size for continuous-mode servos, 0..1 of full speed. */
-    public static double JOG_POWER = 0.15;
+    public static double JOG_POWER = 0.35;
 
     private Turret turret;
     private double deg;

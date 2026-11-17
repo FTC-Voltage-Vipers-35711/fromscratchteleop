@@ -35,7 +35,7 @@ public final class Turret {
      * Max commanded travel, degrees per second. Low = gentle on the servo rail.
      * Two Axon MAX MK2 on one hub brown out on big jumps, which shows up as lag/reboot.
      */
-    public static double SLEW_DEG_PER_SEC = 30;
+    public static double SLEW_DEG_PER_SEC = 60;
 
     /** Only write a servo when its value moved this much, to keep the bus quiet. */
     public static double WRITE_EPSILON = 0.001;
