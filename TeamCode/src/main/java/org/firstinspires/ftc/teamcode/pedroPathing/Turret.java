@@ -43,6 +43,13 @@ public final class Turret {
     /** Which servo to drive: 0 = both, 1 = A only, 2 = B only. Isolates a lagging servo. */
     public static int ONLY = 0;
 
+    /**
+     * True when the servos are configured as Servos in the Driver Station but are programmed
+     * as CONTINUOUS rotation. Then 0.5 is stop, and everything either side is speed - a
+     * position command like 0.0 spins them forever.
+     */
+    public static boolean SERVO_IS_CONTINUOUS = true;
+
     // Position mode mapping: servo value = CENTER + deg / DEG_PER_UNIT
     public static double SERVO_CENTER = 0.5;
     public static double SERVO_DEG_PER_UNIT = 180;
@@ -135,6 +142,17 @@ public final class Turret {
         double p = INVERT ? -power : power;
         if (ca != null && ONLY != 2) ca.setPower(p);
         if (cb != null && ONLY != 1) cb.setPower(MIRROR_B ? -p : p);
+        // Same thing for a Servo-configured device that is physically continuous.
+        if (SERVO_IS_CONTINUOUS) writePositionServos(0.5 + 0.5 * clamp(p, -1, 1));
+    }
+
+    private void writePositionServos(double pos) {
+        write(a, pos, true);
+        write(b, MIRROR_B ? 1 - pos : pos, false);
+    }
+
+    private static double clamp(double v, double lo, double hi) {
+        return Math.max(lo, Math.min(hi, v));
     }
 
     /** Position of servo A (position mode) or last power (continuous mode), for telemetry. */
@@ -154,5 +172,9 @@ public final class Turret {
     public void stop() {
         if (ca != null) ca.setPower(0);
         if (cb != null) cb.setPower(0);
+        // Position servos at centre = standstill for a continuous-mode servo.
+        if (SERVO_IS_CONTINUOUS) writePositionServos(0.5);
+        slewNano = 0;
+        slewInit = false;
     }
 }

@@ -6,38 +6,39 @@ import com.qualcomm.robotcore.eventloop.opmode.OpMode;
 import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
 
 /**
- * Turret wiring test. No camera, no follower — just move the two Axon servos.
+ * Turret wiring test. Nothing is commanded until you press something, so a start-up spin is
+ * never this code.
  *
- *   dpad right / left = jog at JOG_DEG_PER_SEC (slow by design)
+ *   dpad right / left = jog while held, stop on release
  *   right bumper      = half speed
- *   A                 = centre
- *   X                 = cycle which servo is driven: both -> A only -> B only
+ *   left bumper       = toggle "servos are actually continuous"  (0.5 = stop)
+ *   X                 = cycle which servo is driven: both -> A -> B
  *   Y                 = toggle MIRROR_B
- *   B                 = toggle direction (Turret.INVERT)
+ *   B                 = toggle direction
  *
- * Nothing is commanded in init/start, so any lurch at start is firmware, not this code.
- * Telemetry prints the loop rate: if the loop is fast but the servo still lags, the lag is
- * in the servo/rail (current draw), not the command path.
+ * If the turret spins forever at start, SERVO_IS_CONTINUOUS is on, which is right for a
+ * continuous-mode servo: 0.0 means full speed, 0.5 means stop. That is exactly why a position
+ * command of 0.0 made it run away.
  */
 @TeleOp(name = "Turret Test", group = "Vision")
 public class TurretTest extends OpMode {
 
-    /** Jog rate, degrees per second. Slow on purpose. */
+    /** Jog rate for position-mode servos, degrees per second. */
     public static double JOG_DEG_PER_SEC = 15;
+    /** Jog size for continuous-mode servos, 0..1 of full speed. */
+    public static double JOG_POWER = 0.15;
 
     private Turret turret;
     private double deg;
+    private boolean armed;              // no output until the first button press
     private double loopHz;
-    private long lastLoopNano;
+    private long lastLoopNano, lastLogMs;
     private String lastAction = "idle";
-    private long lastLogMs;
+    private boolean jitter;             // avoid re-writing an identical stop command forever
 
     @Override
     public void init() {
         turret = Turret.find(hardwareMap);
-        if (turret != null) {
-            deg = (turret.reported() - Turret.SERVO_CENTER) * Turret.SERVO_DEG_PER_UNIT;
-        }
         lastLoopNano = System.nanoTime();
         telemetry.addData("turret", turret == null ? "NOT FOUND in this config" : turret.describe());
         telemetry.addData("names tried", String.join(", ", Turret.NAMES));
@@ -53,7 +54,6 @@ public class TurretTest extends OpMode {
 
         if (turret == null) {
             telemetry.addData("turret", "NOT FOUND in this config");
-            telemetry.addData("names tried", String.join(", ", Turret.NAMES));
             telemetry.update();
             return;
         }
@@ -61,35 +61,53 @@ public class TurretTest extends OpMode {
         if (gamepad1.yWasPressed()) Turret.MIRROR_B = !Turret.MIRROR_B;
         if (gamepad1.bWasPressed()) Turret.INVERT = !Turret.INVERT;
         if (gamepad1.xWasPressed()) Turret.ONLY = (Turret.ONLY + 1) % 3;
+        if (gamepad1.left_bumper) Turret.SERVO_IS_CONTINUOUS = !Turret.SERVO_IS_CONTINUOUS;
 
         double dir = (gamepad1.dpad_right ? 1 : 0) - (gamepad1.dpad_left ? 1 : 0);
-        double speed = JOG_DEG_PER_SEC * (gamepad1.right_bumper ? 0.5 : 1.0);
+        double scale = gamepad1.right_bumper ? 0.5 : 1.0;
+
+        if (dir != 0) armed = true;
 
         if (turret.isContinuous()) {
-            double power = dir * 0.15 * (gamepad1.right_bumper ? 0.5 : 1.0);
+            // Hardware configured as Continuous Rotation Servo: power control.
+            double power = dir * JOG_POWER * scale;
             turret.setPower(power);
             lastAction = dir == 0 ? "stop" : (dir > 0 ? "jog right" : "jog left");
             telemetry.addData("command (power)", power);
-        } else {
+        } else if (Turret.SERVO_IS_CONTINUOUS) {
+            // Servo-configured, but programmed as continuous: 0.5 is stop.
             if (dir != 0) {
-                deg += dir * speed * dt;
+                turret.setPower(dir * JOG_POWER * scale);
+                jitter = false;
+                lastAction = dir > 0 ? "jog right" : "jog left";
+            } else if (!jitter) {
+                turret.setPower(0);      // one stop command, then leave it alone
+                jitter = true;
+                lastAction = "stop";
+            }
+            telemetry.addData("command (continuous)", dir * JOG_POWER * scale);
+        } else {
+            // Real position servos: slew-limited angle.
+            if (dir != 0) {
+                deg += dir * JOG_DEG_PER_SEC * scale * dt;
                 lastAction = dir > 0 ? "jog right" : "jog left";
             } else if (gamepad1.a) {
                 deg = 0;
-                lastAction = "center";
+                lastAction = "centre";
             } else {
                 lastAction = "hold";
             }
             deg = Math.max(MIN_DEG, Math.min(MAX_DEG, deg));
-            turret.setAngleDeg(deg);
+            if (armed) turret.setAngleDeg(deg);
             telemetry.addData("target deg", deg);
             telemetry.addData("commanded deg", turret.commandedDeg());
         }
 
         telemetry.addData("turret", turret.describe());
-        telemetry.addData("mode", turret.isContinuous() ? "continuous" : "position");
+        telemetry.addData("mode", turret.isContinuous() ? "CRServo"
+                : Turret.SERVO_IS_CONTINUOUS ? "Servo as continuous" : "Servo position");
         telemetry.addData("action", lastAction);
-        telemetry.addData("jog deg/s", speed);
+        telemetry.addData("armed", armed);
         telemetry.addData("loop Hz", loopHz);
         telemetry.addData("servo A out", turret.reported());
         telemetry.addData("servo B out", turret.reportedB());
@@ -98,14 +116,13 @@ public class TurretTest extends OpMode {
         telemetry.addData("INVERT", Turret.INVERT);
         telemetry.update();
 
-        // 1 Hz line in logcat so the behaviour can be read back without the Driver Station.
         long nowMs = System.currentTimeMillis();
         if (nowMs - lastLogMs > 1000) {
             lastLogMs = nowMs;
             Log.i("TURRET_TELEM", String.format(
-                    "hz=%.1f action=%s target=%.2f cmd=%.2f A=%.4f B=%.4f only=%d mirror=%s invert=%s",
-                    loopHz, lastAction, deg, turret.commandedDeg(), turret.reported(), turret.reportedB(),
-                    Turret.ONLY, Turret.MIRROR_B, Turret.INVERT));
+                    "hz=%.1f action=%s armed=%s cont=%s target=%.2f cmd=%.2f A=%.4f B=%.4f only=%d mirror=%s invert=%s",
+                    loopHz, lastAction, armed, Turret.SERVO_IS_CONTINUOUS, deg, turret.commandedDeg(),
+                    turret.reported(), turret.reportedB(), Turret.ONLY, Turret.MIRROR_B, Turret.INVERT));
         }
     }
 
