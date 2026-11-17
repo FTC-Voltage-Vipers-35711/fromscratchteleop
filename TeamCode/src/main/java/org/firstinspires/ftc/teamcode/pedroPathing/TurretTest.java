@@ -1,5 +1,7 @@
 package org.firstinspires.ftc.teamcode.pedroPathing;
 
+import android.util.Log;
+
 import com.qualcomm.robotcore.eventloop.opmode.OpMode;
 import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
 
@@ -28,6 +30,7 @@ public class TurretTest extends OpMode {
     private double loopHz;
     private long lastLoopNano;
     private String lastAction = "idle";
+    private long lastLogMs;
 
     @Override
     public void init() {
@@ -94,6 +97,16 @@ public class TurretTest extends OpMode {
         telemetry.addData("MIRROR_B", Turret.MIRROR_B);
         telemetry.addData("INVERT", Turret.INVERT);
         telemetry.update();
+
+        // 1 Hz line in logcat so the behaviour can be read back without the Driver Station.
+        long nowMs = System.currentTimeMillis();
+        if (nowMs - lastLogMs > 1000) {
+            lastLogMs = nowMs;
+            Log.i("TURRET_TELEM", String.format(
+                    "hz=%.1f action=%s target=%.2f cmd=%.2f A=%.4f B=%.4f only=%d mirror=%s invert=%s",
+                    loopHz, lastAction, deg, turret.commandedDeg(), turret.reported(), turret.reportedB(),
+                    Turret.ONLY, Turret.MIRROR_B, Turret.INVERT));
+        }
     }
 
     /** Position-mode soft limits, degrees. */
