@@ -6,32 +6,36 @@ import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
 /**
  * Turret wiring test. No camera, no follower — just move the two Axon servos.
  *
- *   dpad right / left = jog turret (position mode: 2 deg per loop, continuous: 25% power)
- *   right bumper      = 5x finer jog
- *   A                 = go to the centre value (0.5)
- *   X (hold)          = sweep test: 1 s right, 1 s left, repeats
- *   Y                 = toggle mirroring between the two servos (try both if the turret binds)
+ *   dpad right / left = jog at JOG_DEG_PER_SEC (slow by design)
+ *   right bumper      = half speed
+ *   A                 = centre
+ *   X                 = cycle which servo is driven: both -> A only -> B only
+ *   Y                 = toggle MIRROR_B
+ *   B                 = toggle direction (Turret.INVERT)
  *
- * The turret is NOT moved on start: it holds whatever position the servos powered up in, so a
- * start-up lurch means firmware, not this code.
+ * Nothing is commanded in init/start, so any lurch at start is firmware, not this code.
+ * Telemetry prints the loop rate: if the loop is fast but the servo still lags, the lag is
+ * in the servo/rail (current draw), not the command path.
  */
 @TeleOp(name = "Turret Test", group = "Vision")
 public class TurretTest extends OpMode {
 
+    /** Jog rate, degrees per second. Slow on purpose. */
+    public static double JOG_DEG_PER_SEC = 15;
+
     private Turret turret;
     private double deg;
-    private long startNano;
+    private double loopHz;
+    private long lastLoopNano;
     private String lastAction = "idle";
-    private boolean mirrorB = Turret.MIRROR_B;
 
     @Override
     public void init() {
         turret = Turret.find(hardwareMap);
-        startNano = System.nanoTime();
         if (turret != null) {
-            // Start from wherever the servo sits, not from a commanded centre.
             deg = (turret.reported() - Turret.SERVO_CENTER) * Turret.SERVO_DEG_PER_UNIT;
         }
+        lastLoopNano = System.nanoTime();
         telemetry.addData("turret", turret == null ? "NOT FOUND in this config" : turret.describe());
         telemetry.addData("names tried", String.join(", ", Turret.NAMES));
         telemetry.update();
@@ -39,6 +43,11 @@ public class TurretTest extends OpMode {
 
     @Override
     public void loop() {
+        long now = System.nanoTime();
+        double dt = Math.min((now - lastLoopNano) / 1e9, 0.2);
+        lastLoopNano = now;
+        loopHz = dt > 0 ? 1.0 / dt : 0;
+
         if (turret == null) {
             telemetry.addData("turret", "NOT FOUND in this config");
             telemetry.addData("names tried", String.join(", ", Turret.NAMES));
@@ -46,56 +55,44 @@ public class TurretTest extends OpMode {
             return;
         }
 
-        if (gamepad1.yWasPressed() || gamepad2.yWasPressed()) {
-            mirrorB = !mirrorB;
-            Turret.MIRROR_B = mirrorB;
-        }
+        if (gamepad1.yWasPressed()) Turret.MIRROR_B = !Turret.MIRROR_B;
+        if (gamepad1.bWasPressed()) Turret.INVERT = !Turret.INVERT;
+        if (gamepad1.xWasPressed()) Turret.ONLY = (Turret.ONLY + 1) % 3;
 
-        double dir = (gamepad1.dpad_right || gamepad2.dpad_right ? 1 : 0)
-                   - (gamepad1.dpad_left || gamepad2.dpad_left ? 1 : 0);
-        double scale = (gamepad1.right_bumper || gamepad2.right_bumper) ? 0.2 : 1.0;
-        boolean sweep = gamepad1.x || gamepad2.x;
-        boolean center = gamepad1.a || gamepad2.a;
+        double dir = (gamepad1.dpad_right ? 1 : 0) - (gamepad1.dpad_left ? 1 : 0);
+        double speed = JOG_DEG_PER_SEC * (gamepad1.right_bumper ? 0.5 : 1.0);
 
-        double powerCmd = 0;
         if (turret.isContinuous()) {
-            if (sweep) {
-                double t = (System.nanoTime() - startNano) / 1e9;
-                powerCmd = Math.sin(t * Math.PI) > 0 ? 0.25 : -0.25;   // 1 s each way
-                lastAction = "SWEEP " + (powerCmd > 0 ? "right" : "left");
-            } else if (dir != 0) {
-                powerCmd = dir * 0.25 * scale;
-                lastAction = "JOG " + (dir > 0 ? "right" : "left");
-            } else if (center) {
-                lastAction = "STOP";
-            }
-            turret.setPower(powerCmd);
+            double power = dir * 0.15 * (gamepad1.right_bumper ? 0.5 : 1.0);
+            turret.setPower(power);
+            lastAction = dir == 0 ? "stop" : (dir > 0 ? "jog right" : "jog left");
+            telemetry.addData("command (power)", power);
         } else {
-            if (sweep) {
-                double t = (System.nanoTime() - startNano) / 1e9;
-                deg = 30 * Math.sin(t * Math.PI);                        // +/-30 deg sweep
-                lastAction = "SWEEP";
-            } else if (dir != 0) {
-                deg += dir * 2.0 * scale;
-                lastAction = "JOG " + (dir > 0 ? "right" : "left");
-            } else if (center) {
+            if (dir != 0) {
+                deg += dir * speed * dt;
+                lastAction = dir > 0 ? "jog right" : "jog left";
+            } else if (gamepad1.a) {
                 deg = 0;
-                lastAction = "CENTER";
+                lastAction = "center";
             } else {
                 lastAction = "hold";
             }
             deg = Math.max(MIN_DEG, Math.min(MAX_DEG, deg));
             turret.setAngleDeg(deg);
+            telemetry.addData("target deg", deg);
+            telemetry.addData("commanded deg", turret.commandedDeg());
         }
 
         telemetry.addData("turret", turret.describe());
-        telemetry.addData("mode", turret.isContinuous() ? "continuous (power)" : "position (degrees)");
+        telemetry.addData("mode", turret.isContinuous() ? "continuous" : "position");
         telemetry.addData("action", lastAction);
-        telemetry.addData("dpad L / R", gamepad1.dpad_left + " / " + gamepad1.dpad_right);
-        telemetry.addData("command", turret.isContinuous() ? powerCmd : deg);
+        telemetry.addData("jog deg/s", speed);
+        telemetry.addData("loop Hz", loopHz);
         telemetry.addData("servo A out", turret.reported());
         telemetry.addData("servo B out", turret.reportedB());
-        telemetry.addData("MIRROR_B (Y toggles)", Turret.MIRROR_B);
+        telemetry.addData("driving", Turret.ONLY == 0 ? "both" : Turret.ONLY == 1 ? "A only" : "B only");
+        telemetry.addData("MIRROR_B", Turret.MIRROR_B);
+        telemetry.addData("INVERT", Turret.INVERT);
         telemetry.update();
     }
 

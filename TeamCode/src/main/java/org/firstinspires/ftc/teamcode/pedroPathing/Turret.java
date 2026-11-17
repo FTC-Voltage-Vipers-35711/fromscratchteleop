@@ -28,6 +28,21 @@ public final class Turret {
     /** Set true if the two servos are mounted facing each other and need opposite commands. */
     public static boolean MIRROR_B = false;
 
+    /** Flip if a positive angle turns the turret the wrong way. */
+    public static boolean INVERT = false;
+
+    /**
+     * Max commanded travel, degrees per second. Low = gentle on the servo rail.
+     * Two Axon MAX MK2 on one hub brown out on big jumps, which shows up as lag/reboot.
+     */
+    public static double SLEW_DEG_PER_SEC = 30;
+
+    /** Only write a servo when its value moved this much, to keep the bus quiet. */
+    public static double WRITE_EPSILON = 0.001;
+
+    /** Which servo to drive: 0 = both, 1 = A only, 2 = B only. Isolates a lagging servo. */
+    public static int ONLY = 0;
+
     // Position mode mapping: servo value = CENTER + deg / DEG_PER_UNIT
     public static double SERVO_CENTER = 0.5;
     public static double SERVO_DEG_PER_UNIT = 180;
@@ -35,6 +50,12 @@ public final class Turret {
     private Servo a, b;
     private CRServo ca, cb;
     private String nameA, nameB;
+
+    // Slew state for position mode.
+    private double targetDeg, cmdDeg;
+    private long slewNano;
+    private boolean slewInit;
+    private double lastPosA = Double.NaN, lastPosB = Double.NaN;
 
     private Turret() {}
 
@@ -79,17 +100,41 @@ public final class Turret {
                 + " [" + nameA + (nameB != null ? ", " + nameB : "") + "]";
     }
 
-    /** Position mode: aim the turret at this angle. 0 = whatever SERVO_CENTER means. */
+    /** Position mode: ask the turret for this angle. Actual motion is slew limited. */
     public void setAngleDeg(double deg) {
-        double pos = SERVO_CENTER + deg / SERVO_DEG_PER_UNIT;
-        if (a != null) a.setPosition(pos);
-        if (b != null) b.setPosition(MIRROR_B ? 1 - pos : pos);
+        targetDeg = INVERT ? -deg : deg;
+        long now = System.nanoTime();
+        double dt = slewNano == 0 ? 0 : Math.min((now - slewNano) / 1e9, 0.1);
+        slewNano = now;
+        if (!slewInit) {
+            cmdDeg = targetDeg;      // never yank the servo on the first command
+            slewInit = true;
+        }
+        cmdDeg = TurretSlew.step(cmdDeg, targetDeg, SLEW_DEG_PER_SEC, dt);
+
+        double pos = SERVO_CENTER + cmdDeg / SERVO_DEG_PER_UNIT;
+        if (ONLY != 2) write(a, pos, true);
+        if (ONLY != 1) write(b, MIRROR_B ? 1 - pos : pos, false);
+    }
+
+    private void write(Servo servo, double pos, boolean isA) {
+        if (servo == null) return;
+        double last = isA ? lastPosA : lastPosB;
+        if (!Double.isNaN(last) && Math.abs(pos - last) < WRITE_EPSILON) return;
+        servo.setPosition(pos);
+        if (isA) lastPosA = pos; else lastPosB = pos;
+    }
+
+    /** Where the slew limiter currently is, degrees. */
+    public double commandedDeg() {
+        return cmdDeg;
     }
 
     /** Continuous mode: +power spins one way, -power the other, 0 stops. */
     public void setPower(double power) {
-        if (ca != null) ca.setPower(power);
-        if (cb != null) cb.setPower(MIRROR_B ? -power : power);
+        double p = INVERT ? -power : power;
+        if (ca != null && ONLY != 2) ca.setPower(p);
+        if (cb != null && ONLY != 1) cb.setPower(MIRROR_B ? -p : p);
     }
 
     /** Position of servo A (position mode) or last power (continuous mode), for telemetry. */
