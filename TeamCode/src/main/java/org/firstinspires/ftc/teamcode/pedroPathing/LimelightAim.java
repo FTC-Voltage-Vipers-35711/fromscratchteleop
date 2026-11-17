@@ -41,14 +41,12 @@ public class LimelightAim extends OpMode {
     public static int TARGET_TAG_ID = 0;                  // 0 = whichever tag is biggest
     public static double MAX_STALE_MS = 150;              // older than this = no target
 
-    // ---- Turret ----
-    public static String TURRET_NAME = "turret";
+    // ---- Turret (two Axon servos; Turret.java owns names, mode and mapping) ----
     public static double TURRET_MIN_DEG = -90, TURRET_MAX_DEG = 90;
-    public static double TURRET_SERVO_DEG_PER_UNIT = 180;  // 1.0 of servo travel = 180 deg
-    public static double TURRET_SERVO_CENTER = 0.5;        // servo value that means 0 deg
-    public static double MOTOR_TICKS_PER_DEG = 5.0;
-    public static double AIM_KP = 0.35;                    // deg turret per deg tx
+    public static double AIM_KP = 0.35;                    // deg turret per deg tx (position mode)
     public static double AIM_MAX_STEP_DEG = 4;             // per loop, keeps it smooth
+    public static double AIM_POWER_PER_DEG = 0.03;         // continuous mode: power per deg tx
+    public static double AIM_MAX_POWER = 0.6;
     public static double AIM_TOLERANCE_DEG = 0.8;
     public static boolean AIM_INVERT = false;              // flip if the turret runs away
 
@@ -73,8 +71,7 @@ public class LimelightAim extends OpMode {
     private DcMotor shooterMotor;
 
     private Limelight3A limelight;
-    private Servo turretServo;
-    private DcMotor turretMotor;
+    private Turret turret;
     private Follower follower;
 
     private boolean aimEnabled = true;
@@ -99,19 +96,15 @@ public class LimelightAim extends OpMode {
             llState = "missing: " + e.getClass().getSimpleName();
         }
 
+        turret = Turret.find(hardwareMap);
+
+        // A servo-only robot config has no drive motors or Pinpoint: stay camera-only instead of crashing.
         try {
-            turretServo = hardwareMap.get(Servo.class, TURRET_NAME);
-        } catch (Exception ignored) { }
-
-        if (turretServo == null) {
-            try {
-                turretMotor = hardwareMap.get(DcMotor.class, TURRET_NAME);
-                turretMotor.setMode(DcMotor.RunMode.RUN_USING_ENCODER);
-            } catch (Exception ignored) { }
+            follower = Constants.createFollower(hardwareMap);
+            follower.setStartingPose(new com.pedropathing.geometry.Pose(0, 0, 0));
+        } catch (Exception e) {
+            follower = null;
         }
-
-        follower = Constants.createFollower(hardwareMap);
-        follower.setStartingPose(new com.pedropathing.geometry.Pose(0, 0, 0));
 
         try {
             hoodServo = hardwareMap.get(Servo.class, HOOD_NAME);
@@ -122,18 +115,18 @@ public class LimelightAim extends OpMode {
         } catch (Exception ignored) { }
 
         telemetry.addData("limelight", llState);
-        telemetry.addData("turret", turretServo != null ? "servo" : turretMotor != null ? "motor" : "not found");
+        telemetry.addData("turret", turret == null ? "NOT FOUND in this config" : turret.describe());
         telemetry.update();
     }
 
     @Override
     public void start() {
-        follower.startTeleopDrive(true);
+        if (follower != null) follower.startTeleopDrive(true);
     }
 
     @Override
     public void loop() {
-        follower.update();
+        if (follower != null) follower.update();
 
         if (gamepad1.aWasPressed()) aimEnabled = !aimEnabled;
         if (gamepad1.bWasPressed()) {
@@ -147,12 +140,21 @@ public class LimelightAim extends OpMode {
         boolean fresh = haveTarget && (System.currentTimeMillis() - lastSeenMs) < MAX_STALE_MS;
 
         // ---- Turret ----
-        if (aimEnabled && fresh && Math.abs(tx) > AIM_TOLERANCE_DEG) {
-            double step = clamp(AIM_KP * tx, -AIM_MAX_STEP_DEG, AIM_MAX_STEP_DEG);
-            turretDeg += AIM_INVERT ? -step : step;
+        boolean aimed = aimEnabled && fresh && Math.abs(tx) > AIM_TOLERANCE_DEG;
+        if (turret != null) {
+            if (turret.isContinuous()) {
+                turret.setPower(aimed
+                        ? clamp((AIM_INVERT ? -1 : 1) * AIM_POWER_PER_DEG * tx, -AIM_MAX_POWER, AIM_MAX_POWER)
+                        : 0);
+            } else {
+                if (aimed) {
+                    double step = clamp(AIM_KP * tx, -AIM_MAX_STEP_DEG, AIM_MAX_STEP_DEG);
+                    turretDeg += AIM_INVERT ? -step : step;
+                }
+                turretDeg = clamp(turretDeg, TURRET_MIN_DEG, TURRET_MAX_DEG);
+                turret.setAngleDeg(turretDeg);
+            }
         }
-        turretDeg = clamp(turretDeg, TURRET_MIN_DEG, TURRET_MAX_DEG);
-        driveTurret(turretDeg);
 
         // ---- Approach ----
         approaching = gamepad1.right_bumper;
@@ -161,7 +163,7 @@ public class LimelightAim extends OpMode {
             fwd = clamp(APPROACH_KP * (APPROACH_TARGET_AREA - ta), -0.25, APPROACH_MAX);
             strafe = clamp(-STRAFE_KP * tx, -DRIVE_MAX, DRIVE_MAX);   // +strafe = LEFT in Pedro
         }
-        follower.setTeleOpDrive(fwd, strafe, 0, true);
+        if (follower != null) follower.setTeleOpDrive(fwd, strafe, 0, true);
 
         // ---- Shot solution ----
         double range = ShooterCalc.distanceFromArea(ta);
@@ -192,7 +194,7 @@ public class LimelightAim extends OpMode {
         telemetry.addLine("---- OUTPUT ----");
         telemetry.addData("aim enabled", aimEnabled);
         telemetry.addData("turret deg", turretDeg);
-        telemetry.addData("turret out", turretServo != null ? turretServo.getPosition() : turretMotor != null ? turretMotor.getPower() : 0);
+        telemetry.addData("turret out", turret == null ? 0 : turret.reported());
         telemetry.addData("approach", approaching);
         telemetry.addLine("---- SHOT ----");
         telemetry.addData("range in", range);
@@ -226,15 +228,6 @@ public class LimelightAim extends OpMode {
         return true;
     }
 
-    private void driveTurret(double deg) {
-        if (turretServo != null) {
-            turretServo.setPosition(TURRET_SERVO_CENTER + deg / TURRET_SERVO_DEG_PER_UNIT);
-        } else if (turretMotor != null) {
-            double currentDeg = turretMotor.getCurrentPosition() / MOTOR_TICKS_PER_DEG;
-            turretMotor.setPower(clamp(0.02 * (deg - currentDeg), -0.6, 0.6));
-        }
-    }
-
     private static double clamp(double v, double lo, double hi) {
         return Math.max(lo, Math.min(hi, v));
     }
@@ -242,7 +235,7 @@ public class LimelightAim extends OpMode {
     @Override
     public void stop() {
         if (limelight != null) limelight.stop();
-        if (turretMotor != null) turretMotor.setPower(0);
+        if (turret != null) turret.stop();
         if (follower != null) follower.breakFollowing();
     }
 }
