@@ -59,11 +59,13 @@ public class LimelightAim extends OpMode {
     public static double DRIVE_MAX = 0.45;
 
     // ---- Fixed-hood shooter (distance -> flywheel RPM only, see ShooterCalc) ----
-    public static String SHOOTER_NAME = "shooter";
+    // The flywheel is driven by two motors (turretShooter1 / turretShooter2 in simpleMechanamDrive).
+    public static String[] SHOOTER_NAMES = {"turretShooter1", "turretShooter2", "shooter"};
+    public static boolean SHOOTER_B_REVERSED = true;       // second motor faces the other way
     public static double SHOOTER_RPM_AT_FULL_POWER = 6000; // measure with the flywheel free
     public static boolean SHOOTER_CONTROL = false;         // true = also spin the flywheel
 
-    private DcMotor shooterMotor;
+    private DcMotor shooterA, shooterB;
 
     private Limelight3A limelight;
     private Turret turret;
@@ -101,10 +103,25 @@ public class LimelightAim extends OpMode {
             follower = null;
         }
 
-        try {
-            shooterMotor = hardwareMap.get(DcMotor.class, SHOOTER_NAME);
-            shooterMotor.setMode(DcMotor.RunMode.RUN_USING_ENCODER);
-        } catch (Exception ignored) { }
+        for (String name : SHOOTER_NAMES) {
+            if (shooterA == null) {
+                try {
+                    DcMotor m = hardwareMap.get(DcMotor.class, name);
+                    if (m != null) {
+                        m.setMode(DcMotor.RunMode.RUN_USING_ENCODER);
+                        shooterA = m;
+                    }
+                } catch (Exception ignored) { }
+            } else if (shooterB == null) {
+                try {
+                    DcMotor m = hardwareMap.get(DcMotor.class, name);
+                    if (m != null) {
+                        m.setMode(DcMotor.RunMode.RUN_USING_ENCODER);
+                        shooterB = m;
+                    }
+                } catch (Exception ignored) { }
+            }
+        }
 
         telemetry.addData("limelight", llState);
         telemetry.addData("turret", turret == null ? "NOT FOUND in this config" : turret.describe());
@@ -161,8 +178,8 @@ public class LimelightAim extends OpMode {
         double range = ShooterCalc.distanceFromArea(ta);
         double shotRpm = ShooterCalc.rpmForDistance(range);
         double ballisticRpm = ShooterCalc.rpmForDistanceBallistic(range);
-        if (SHOOTER_CONTROL && fresh && range > 0 && shooterMotor != null && !Double.isNaN(shotRpm)) {
-            shooterMotor.setPower(clamp(shotRpm / SHOOTER_RPM_AT_FULL_POWER, 0, 1));
+        if (SHOOTER_CONTROL && fresh && range > 0 && shooterA != null && !Double.isNaN(shotRpm)) {
+            setShooterPower(clamp(shotRpm / SHOOTER_RPM_AT_FULL_POWER, 0, 1));
         }
 
         // ---- Telemetry ----
@@ -181,7 +198,8 @@ public class LimelightAim extends OpMode {
         telemetry.addLine("---- OUTPUT ----");
         telemetry.addData("aim enabled", aimEnabled);
         telemetry.addData("turret deg", turretDeg);
-        telemetry.addData("turret out", turret == null ? 0 : turret.reported());
+        telemetry.addData("turret A out", turret == null ? 0 : turret.reported());
+        telemetry.addData("turret B out", turret == null ? 0 : turret.reportedB());
         telemetry.addData("approach", approaching);
         telemetry.addLine("---- SHOT ----");
         telemetry.addData("range in", range);
@@ -216,6 +234,12 @@ public class LimelightAim extends OpMode {
         return true;
     }
 
+    /** Both flywheel motors, second one reversed if it is mounted facing the other way. */
+    private void setShooterPower(double power) {
+        if (shooterA != null) shooterA.setPower(power);
+        if (shooterB != null) shooterB.setPower(SHOOTER_B_REVERSED ? -power : power);
+    }
+
     private static double clamp(double v, double lo, double hi) {
         return Math.max(lo, Math.min(hi, v));
     }
@@ -224,6 +248,7 @@ public class LimelightAim extends OpMode {
     public void stop() {
         if (limelight != null) limelight.stop();
         if (turret != null) turret.stop();
+        setShooterPower(0);
         if (follower != null) follower.breakFollowing();
     }
 }
