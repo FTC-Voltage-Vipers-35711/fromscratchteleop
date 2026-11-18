@@ -108,6 +108,17 @@ public class CompetitionTeleOp extends OpMode {
     /** Sanity clamp so a bad range cannot command a silly speed. */
     public static double SHOOTER_MAX_RPM = 6000;
 
+    /** Hands-off: when the turret is on the hive and a range exists, spin the flywheel alone. */
+    public static boolean AUTO_SHOOT = true;
+    /** Extra aim margin allowed before auto-shooting, degrees. */
+    public static double AUTO_SHOOT_AIM_MARGIN = 1.0;
+    /** Distance is only trusted inside this window, inches. */
+    public static double SHOOT_RANGE_MIN_IN = 15;
+    public static double SHOOT_RANGE_MAX_IN = 160;
+
+    /** dpad up/down adjust DIST_K live; this is the step per press. */
+    public static double DIST_K_STEP = 5;
+
     public static double SHOOTER_REVERSE_POWER = -0.5;
     public static double SHOOT_FALLBACK_POWER = 0.6;   // used when no range is available
     public static double SHOOTER_RPM_AT_FULL_POWER = 6000;
@@ -125,6 +136,7 @@ public class CompetitionTeleOp extends OpMode {
     public static double AIM_OFFSET_DEG = 0;
 
     private enum Mode { NORMAL, MOVE_ONLY, SHOOT_ONLY }
+
 
     private Limelight3A limelight;
     private Turret turret;
@@ -245,6 +257,15 @@ public class CompetitionTeleOp extends OpMode {
             mode = mode == Mode.SHOOT_ONLY ? Mode.NORMAL : Mode.SHOOT_ONLY;
         }
 
+        // ---- Live DIST_K tuning (dpad up/down) and auto-shoot toggle (gamepad2 Y) ----
+        if (gamepad1.dpadUpWasPressed() || gamepad2.dpadUpWasPressed()) {
+            ShooterCalc.DIST_K = Math.max(0, ShooterCalc.DIST_K + DIST_K_STEP);
+        }
+        if (gamepad1.dpadDownWasPressed() || gamepad2.dpadDownWasPressed()) {
+            ShooterCalc.DIST_K = Math.max(0, ShooterCalc.DIST_K - DIST_K_STEP);
+        }
+        if (gamepad2.yWasPressed()) AUTO_SHOOT = !AUTO_SHOOT;
+
         // ---- Speed paddles (drivetrain only) ----
         if (paddleRightPressed()) speedIndex = (speedIndex + 1) % SPEED_LEVELS.length;
         if (paddleLeftPressed()) speedIndex = (speedIndex + SPEED_LEVELS.length - 1) % SPEED_LEVELS.length;
@@ -352,6 +373,11 @@ public class CompetitionTeleOp extends OpMode {
         if (mechAllowed) {
             if (gamepad1.right_bumper || gamepad2.right_bumper) {
                 shooterPower = SHOOTER_REVERSE_POWER;
+            } else if (AUTO_SHOOT && rangeReady
+                    && range >= SHOOT_RANGE_MIN_IN && range <= SHOOT_RANGE_MAX_IN
+                    && Math.abs(tx - AIM_OFFSET_DEG) <= TurretAim.BOX_DEG + AUTO_SHOOT_AIM_MARGIN) {
+                // Hands-off shot: aimed at the hive, range known, so spin it.
+                targetRpm = wantedRpm;
             } else if (trigger > TRIGGER_DEADBAND) {
                 if (SHOOT_MODE == ShootMode.TRIGGER || !rangeReady) {
                     shooterPower = trigger;                 // no range yet: driver's thumb
@@ -385,6 +411,8 @@ public class CompetitionTeleOp extends OpMode {
         telemetry.addData("hive ta", hiveTa);
         telemetry.addData("wanted rpm", wantedRpm);
         telemetry.addData("shoot mode", SHOOT_MODE + (rangeReady ? "" : " (no range: calibrate DIST_K)"));
+        telemetry.addData("auto shoot (pad2 Y)", AUTO_SHOOT);
+        telemetry.addData("DIST_K (dpad up/down)", ShooterCalc.DIST_K);
         telemetry.addData("dist K", ShooterCalc.DIST_K);
         telemetry.addData("shooter power", shooterPower);
         telemetry.addData("turret power", turretPower);
