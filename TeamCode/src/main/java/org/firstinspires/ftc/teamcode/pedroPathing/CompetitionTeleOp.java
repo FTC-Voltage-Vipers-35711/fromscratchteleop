@@ -8,6 +8,7 @@ import com.qualcomm.hardware.limelightvision.Limelight3A;
 import com.qualcomm.robotcore.eventloop.opmode.OpMode;
 import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
 import com.qualcomm.robotcore.hardware.DcMotor;
+import com.qualcomm.robotcore.hardware.DcMotorEx;
 
 import java.util.List;
 
@@ -86,11 +87,26 @@ public class CompetitionTeleOp extends OpMode {
     public static double INTAKE_REVERSE_POWER = -1.0;
     public static double TRIGGER_DEADBAND = 0.15;
 
-    /**
-     * false = flywheel power follows how hard the trigger is pulled (driver-controlled, for
-     * testing). true = flywheel uses the Limelight range -> ShooterCalc RPM table.
-     */
-    public static boolean SHOOT_FROM_LIMELIGHT = false;
+    public enum ShootMode {
+        /** Flywheel power follows the trigger (testing). */
+        TRIGGER,
+        /** Limelight range -> ShooterCalc.TABLE (needs DIST_K + real rows). */
+        RANGE_TABLE,
+        /** Limelight range -> fixed-hood projectile estimate. Works with only DIST_K set. */
+        RANGE_BALLISTIC
+    }
+    public static ShootMode SHOOT_MODE = ShootMode.RANGE_BALLISTIC;
+
+    /** Hive tags used for the distance, same pair as the turret aim. */
+    public static int[] BLUE_HIVE_TAGS = {39, 40};
+    public static int[] HIVE_TAGS = BLUE_HIVE_TAGS;
+
+    /** goBILDA 5202 13.7:1: 28 CPR x 13.7. Change if the shooter gearing differs. */
+    public static double SHOOTER_TICKS_PER_REV = 383.6;
+    /** Closed-loop flywheel speed instead of raw power. */
+    public static boolean SHOOTER_USE_ENCODER = true;
+    /** Sanity clamp so a bad range cannot command a silly speed. */
+    public static double SHOOTER_MAX_RPM = 6000;
 
     public static double SHOOTER_REVERSE_POWER = -0.5;
     public static double SHOOT_FALLBACK_POWER = 0.6;   // used when no range is available
@@ -140,6 +156,8 @@ public class CompetitionTeleOp extends OpMode {
     private boolean haveTag;
     private int tagId = -1;
     private double tx, ty, ta;
+    /** Area of the biggest hive tag only, used for the shot distance. */
+    private double hiveTa;
     private long lastSeenMs;
     private long lastLogMs;
 
@@ -318,25 +336,31 @@ public class CompetitionTeleOp extends OpMode {
         }
         setTurretPower(turretPower);
 
-        // ---- Shooter: RPM from range, reverse on right bumper ----
-        double range = ShooterCalc.distanceFromArea(ta);
-        double wantedRpm = ShooterCalc.rpmForDistance(range);
+        // ---- Shooter: distance from the hive tags decides the speed ----
+        double range = ShooterCalc.distanceFromArea(hiveTa);
+        double tableRpm = ShooterCalc.rpmForDistance(range);
+        double ballisticRpm = ShooterCalc.rpmForDistanceBallistic(range);
+        double wantedRpm = SHOOT_MODE == ShootMode.RANGE_TABLE ? tableRpm
+                : SHOOT_MODE == ShootMode.RANGE_BALLISTIC ? ballisticRpm : Double.NaN;
+        if (!Double.isNaN(wantedRpm)) wantedRpm = clamp(wantedRpm, 0, SHOOTER_MAX_RPM);
+
+        double trigger = Math.max(gamepad1.right_trigger, gamepad2.right_trigger);
         double shooterPower = 0;
+        double targetRpm = 0;
+        boolean rangeReady = range > 0 && !Double.isNaN(wantedRpm);
+
         if (mechAllowed) {
             if (gamepad1.right_bumper || gamepad2.right_bumper) {
                 shooterPower = SHOOTER_REVERSE_POWER;
-            } else {
-                double trigger = Math.max(gamepad1.right_trigger, gamepad2.right_trigger);
-                if (trigger > TRIGGER_DEADBAND) {
-                    if (SHOOT_FROM_LIMELIGHT && !Double.isNaN(wantedRpm)) {
-                        shooterPower = clamp(wantedRpm / SHOOTER_RPM_AT_FULL_POWER, 0, 1);
-                    } else {
-                        shooterPower = trigger;      // 0..1 straight from the trigger
-                    }
+            } else if (trigger > TRIGGER_DEADBAND) {
+                if (SHOOT_MODE == ShootMode.TRIGGER || !rangeReady) {
+                    shooterPower = trigger;                 // no range yet: driver's thumb
+                } else {
+                    targetRpm = wantedRpm;
                 }
             }
         }
-        setShooterPower(shooterPower);
+        setShooterSpeed(shooterPower, targetRpm);
 
         // ---- Intake ----
         double intakePower = 0;
@@ -358,8 +382,10 @@ public class CompetitionTeleOp extends OpMode {
         telemetry.addData("tag id", haveTag ? tagId : -1);
         telemetry.addData("tx deg", tx);
         telemetry.addData("range in", range);
+        telemetry.addData("hive ta", hiveTa);
         telemetry.addData("wanted rpm", wantedRpm);
-        telemetry.addData("shoot source", SHOOT_FROM_LIMELIGHT ? "limelight rpm" : "trigger");
+        telemetry.addData("shoot mode", SHOOT_MODE + (rangeReady ? "" : " (no range: calibrate DIST_K)"));
+        telemetry.addData("dist K", ShooterCalc.DIST_K);
         telemetry.addData("shooter power", shooterPower);
         telemetry.addData("turret power", turretPower);
         telemetry.addData("aim gain / sign", aim.getAdapt() + " / " + aim.getAimSign());
@@ -414,7 +440,9 @@ public class CompetitionTeleOp extends OpMode {
             return;
         }
         LLResultTypes.FiducialResult best = null;
+        hiveTa = 0;
         for (LLResultTypes.FiducialResult t : tags) {
+            if (isHiveTag(t.getFiducialId())) hiveTa = Math.max(hiveTa, t.getTargetArea());
             if (TARGET_TAG_ID != 0 && t.getFiducialId() != TARGET_TAG_ID) continue;
             if (best == null || t.getTargetArea() > best.getTargetArea()) best = t;
         }
@@ -427,6 +455,12 @@ public class CompetitionTeleOp extends OpMode {
         haveTag = true;
     }
 
+    private boolean isHiveTag(int id) {
+        if (HIVE_TAGS == null) return false;
+        for (int t : HIVE_TAGS) if (t == id) return true;
+        return false;
+    }
+
     private boolean freshTag() {
         return haveTag && (System.currentTimeMillis() - lastSeenMs) < MAX_STALE_MS;
     }
@@ -437,10 +471,25 @@ public class CompetitionTeleOp extends OpMode {
         turret.setPower(power);
     }
 
-    private void setShooterPower(double power) {
-        if (power == lastShooterPower) return;
-        lastShooterPower = power;
+    private void setShooterSpeed(double power, double rpm) {
+        double key = rpm > 0 ? 10000 + rpm : power;
+        if (key == lastShooterPower) return;
+        lastShooterPower = key;
+
         double p = LimelightAim.SHOOTER_INVERT ? -power : power;
+        DcMotorEx a = shooterA instanceof DcMotorEx ? (DcMotorEx) shooterA : null;
+        DcMotorEx b = shooterB instanceof DcMotorEx ? (DcMotorEx) shooterB : null;
+
+        if (rpm > 0 && SHOOTER_USE_ENCODER && a != null) {
+            double ticksPerSec = rpm * SHOOTER_TICKS_PER_REV / 60.0;
+            a.setVelocity(LimelightAim.SHOOTER_INVERT ? -ticksPerSec : ticksPerSec);
+            if (b != null) {
+                b.setVelocity(LimelightAim.SHOOTER_B_REVERSED
+                        ? (LimelightAim.SHOOTER_INVERT ? ticksPerSec : -ticksPerSec)
+                        : (LimelightAim.SHOOTER_INVERT ? -ticksPerSec : ticksPerSec));
+            }
+            return;
+        }
         if (shooterA != null) shooterA.setPower(p);
         if (shooterB != null) shooterB.setPower(LimelightAim.SHOOTER_B_REVERSED ? -p : p);
     }
@@ -479,7 +528,7 @@ public class CompetitionTeleOp extends OpMode {
         if (follower != null) follower.breakFollowing();
         if (limelight != null) limelight.stop();
         if (turret != null) turret.stop();
-        setShooterPower(0);
+        setShooterSpeed(0, 0);
         setIntakePower(0);
     }
 }
