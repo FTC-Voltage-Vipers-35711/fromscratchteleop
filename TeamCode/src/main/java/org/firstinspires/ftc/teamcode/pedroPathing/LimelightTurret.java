@@ -49,6 +49,19 @@ public class LimelightTurret extends OpMode {
     /** Camera-to-barrel angle: aim until tx equals this. 0 = camera parallel to the barrel. */
     public static double AIM_OFFSET_DEG = 0;
 
+    public enum AimMode { BOX, PID }
+    /** BOX = nudge into a small target box; PID = continuous closed loop. */
+    public static AimMode AIM_MODE = AimMode.BOX;
+    /** Half-width of the target box, degrees. Anything inside it is "on target". */
+    public static double BOX_DEG = 2.0;
+    /** Nudge strength and duration for BOX mode. */
+    public static double NUDGE_POWER = 0.16;
+    public static double NUDGE_MS = 150;
+    /** Wait this long after a nudge before judging the error again (camera latency). */
+    public static double SETTLE_MS = 250;
+    /** Keep using a hive tag's last angle this long after it leaves the frame. */
+    public static double TAG_MEMORY_MS = 3000;
+
     // ---- Aim PID (camera is on the turret, so this is a moving-target loop) ----
     public static double KP = 0.020;
     public static double KI = 0.0008;
@@ -113,6 +126,15 @@ public class LimelightTurret extends OpMode {
     private long sweepStartMs;
     private long lastFrameMs;
 
+    // BOX mode pulse state
+    private boolean nudging;
+    private long nudgeStartMs, settleStartMs;
+    private double nudgeDir;
+
+    // Per-hive-tag memory so the midpoint does not jump when a tag leaves the frame
+    private final double[] hiveTxMem = {Double.NaN, Double.NaN};
+    private final long[] hiveStamp = {0, 0};
+
     /** Tag we are locked onto, so tiny area differences cannot steal the target. */
     private int lockedTagId = -1;
     private long lockedSeenMs;
@@ -176,7 +198,9 @@ public class LimelightTurret extends OpMode {
                 turretPower = MANUAL_POWER;
                 resetPid();
             } else if (autoAim && haveTag && (System.currentTimeMillis() - lastSeenMs) < STALE_HOLD_MS) {
-                turretPower = aimSign * pidStep(aimError);
+                turretPower = AIM_MODE == AimMode.BOX
+                        ? boxStep(aimError, System.currentTimeMillis())
+                        : aimSign * pidStep(aimError);
             } else if (autoAim && SEARCH_WHEN_LOST
                     && (System.currentTimeMillis() - lastFrameMs) > SEARCH_DELAY_MS) {
                 // Nothing in view: sweep slowly left/right until a tag shows up.
@@ -220,6 +244,7 @@ public class LimelightTurret extends OpMode {
         telemetry.addData("aim error deg", aimError);
         telemetry.addData("d(err)/dt", deriv);
         telemetry.addData("settled", settled);
+        telemetry.addData("mode", AIM_MODE + " box=" + BOX_DEG + " deg");
         telemetry.addData("power", turretPower);
         telemetry.addData("locked tag", lockedTagId);
         telemetry.addData("hive tags", java.util.Arrays.toString(HIVE_TAGS));
@@ -306,6 +331,28 @@ public class LimelightTurret extends OpMode {
         return power;
     }
 
+    /**
+     * BOX mode: if the error is outside the box, pulse the turret for NUDGE_MS toward the
+     * target, then coast for SETTLE_MS so the camera can catch up before judging again.
+     */
+    private double boxStep(double err, long now) {
+        if (Math.abs(err) <= BOX_DEG) {
+            nudging = false;
+            settleStartMs = now;
+            return 0;
+        }
+        if (!nudging) {
+            if (now - settleStartMs < SETTLE_MS) return 0;   // still coasting
+            nudging = true;
+            nudgeStartMs = now;
+            nudgeDir = aimSign * Math.signum(err);
+        }
+        if (now - nudgeStartMs < NUDGE_MS) return nudgeDir * NUDGE_POWER;
+        nudging = false;
+        settleStartMs = now;
+        return 0;
+    }
+
     /** PD with filtered derivative, integral clamp, deadband hysteresis and output slew. */
     private double pidStep(double err) {
         long now = System.nanoTime();
@@ -385,15 +432,33 @@ public class LimelightTurret extends OpMode {
         }
         tagList = ids.toString();
 
-        if (AIM_BETWEEN_HIVE_TAGS && hiveSeen > 0) {
-            // Midpoint of the hive tags: one or both visible, always the goal centre.
-            tx = hiveTxSum / hiveSeen;
-            ty = hiveTySum / hiveSeen;
-            ta = hiveTaMax;
-            tagId = hiveSeen == 1 ? firstHiveTagSeen(tags) : -hiveSeen;   // negative = midpoint marker
-            lastSeenMs = System.currentTimeMillis();
-            haveTag = true;
-            return;
+        if (AIM_BETWEEN_HIVE_TAGS) {
+            long nowMs = System.currentTimeMillis();
+            // Remember each hive tag's angle, so losing one for a frame does not move the target.
+            for (LLResultTypes.FiducialResult t : tags) {
+                int idx = hiveIndex(t.getFiducialId());
+                if (idx >= 0) {
+                    hiveTxMem[idx] = t.getTargetXDegrees();
+                    hiveStamp[idx] = nowMs;
+                }
+            }
+            double sum = 0;
+            int n = 0;
+            for (int i = 0; i < hiveTxMem.length; i++) {
+                if (!Double.isNaN(hiveTxMem[i]) && nowMs - hiveStamp[i] < TAG_MEMORY_MS) {
+                    sum += hiveTxMem[i];
+                    n++;
+                }
+            }
+            if (n > 0) {
+                tx = sum / n;
+                ty = 0;
+                ta = hiveTaMax;
+                tagId = -n;                       // negative = midpoint marker
+                lastSeenMs = nowMs;
+                haveTag = true;
+                return;
+            }
         }
 
         // Single-tag mode: stick with the tag we already aim at while it is visible.
@@ -411,6 +476,14 @@ public class LimelightTurret extends OpMode {
         tagId = best.getFiducialId();
         lastSeenMs = System.currentTimeMillis();
         haveTag = true;
+    }
+
+    private int hiveIndex(int id) {
+        if (HIVE_TAGS == null) return -1;
+        for (int i = 0; i < HIVE_TAGS.length && i < hiveTxMem.length; i++) {
+            if (HIVE_TAGS[i] == id) return i;
+        }
+        return -1;
     }
 
     private boolean isHiveTag(int id) {
