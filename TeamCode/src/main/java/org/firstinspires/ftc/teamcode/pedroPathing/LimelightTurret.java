@@ -42,6 +42,8 @@ public class LimelightTurret extends OpMode {
     /** true = use the midpoint of the hive tags; false = single tag (TARGET_TAG_ID or biggest). */
     public static boolean AIM_BETWEEN_HIVE_TAGS = true;
     public static int TARGET_TAG_ID = 0;            // used only when AIM_BETWEEN_HIVE_TAGS = false
+    /** Poll below the camera frame rate; polling faster made the driver return null for seconds. */
+    public static int POLL_HZ = 20;
     public static double MAX_STALE_MS = 400;
 
     /** Camera-to-barrel angle: aim until tx equals this. 0 = camera parallel to the barrel. */
@@ -74,6 +76,12 @@ public class LimelightTurret extends OpMode {
     public static double PROBE_POWER = 0.22;
     public static double PROBE_MS = 700;
 
+    // ---- Search sweep when no tag is visible ----
+    public static boolean SEARCH_WHEN_LOST = true;
+    public static double SEARCH_POWER = 0.12;
+    public static double SEARCH_SWEEP_MS = 1500;
+    public static double SEARCH_DELAY_MS = 600;
+
     // ---- Turret travel guard ----
     /**
      * Continuous servos have no position feedback, so travel is dead-reckoned from commanded
@@ -100,6 +108,11 @@ public class LimelightTurret extends OpMode {
     private double turretAngleDeg;
     private long lastAngleNano;
 
+    // Search state
+    private double searchDir = 1;
+    private long sweepStartMs;
+    private long lastFrameMs;
+
     /** Tag we are locked onto, so tiny area differences cannot steal the target. */
     private int lockedTagId = -1;
     private long lockedSeenMs;
@@ -124,7 +137,7 @@ public class LimelightTurret extends OpMode {
         try {
             limelight = hardwareMap.get(Limelight3A.class, LIMELIGHT_NAME);
             limelight.pipelineSwitch(PIPELINE);
-            limelight.setPollRateHz(50);       // must be before start()
+            limelight.setPollRateHz(POLL_HZ);  // must be before start()
             limelight.start();
         } catch (Exception e) {
             limelight = null;
@@ -164,10 +177,26 @@ public class LimelightTurret extends OpMode {
                 resetPid();
             } else if (autoAim && haveTag && (System.currentTimeMillis() - lastSeenMs) < STALE_HOLD_MS) {
                 turretPower = aimSign * pidStep(aimError);
+            } else if (autoAim && SEARCH_WHEN_LOST
+                    && (System.currentTimeMillis() - lastFrameMs) > SEARCH_DELAY_MS) {
+                // Nothing in view: sweep slowly left/right until a tag shows up.
+                if (System.currentTimeMillis() - sweepStartMs > SEARCH_SWEEP_MS) {
+                    searchDir = -searchDir;
+                    sweepStartMs = System.currentTimeMillis();
+                }
+                resetPid();
+                turretPower = searchDir * SEARCH_POWER;
             } else {
                 resetPid();
+                turretPower = 0;
             }
-            turretPower = applyTravelLimit(turretPower, gamepad1.xWasPressed());
+            double limited = applyTravelLimit(turretPower, gamepad1.xWasPressed());
+            if (limited == 0 && turretPower != 0 && SEARCH_WHEN_LOST) {
+                // Hit a travel limit while searching: come back the other way.
+                searchDir = -searchDir;
+                sweepStartMs = System.currentTimeMillis();
+            }
+            turretPower = limited;
             if (turretPower != lastTurretPower) {
                 lastTurretPower = turretPower;
                 turret.setPower(turretPower);
@@ -209,9 +238,10 @@ public class LimelightTurret extends OpMode {
         if (now - lastLogMs > 1000) {
             lastLogMs = now;
             Log.i("LLTURRET_TELEM", String.format(
-                    "ll=%s tag=%d tags=%s tx=%.1f err=%.1f d=%.1f ta=%.3f power=%.2f settled=%s fresh=%s aim=%s invert=%s",
+                    "ll=%s tag=%d tags=%s tx=%.1f err=%.1f d=%.1f power=%.2f settled=%s fresh=%s aim=%s sign=%d probe=[%s] search=%.0f",
                     limelight == null ? "noconfig" : reachable ? "ok" : "unreachable",
-                    haveTag ? tagId : -1, tagList, tx, aimError, deriv, ta, turretPower, settled, fresh, autoAim, Turret.INVERT));
+                    haveTag ? tagId : -1, tagList, tx, aimError, deriv, turretPower, settled, fresh,
+                    autoAim, aimSign, probeResult, searchDir));
         }
     }
 
@@ -323,6 +353,7 @@ public class LimelightTurret extends OpMode {
         if (limelight == null) return;
         LLResult result = limelight.getLatestResult();
         if (result == null || !result.isValid()) return;
+        lastFrameMs = System.currentTimeMillis();
 
         List<LLResultTypes.FiducialResult> tags = result.getFiducialResults();
         if (tags == null || tags.isEmpty()) {
