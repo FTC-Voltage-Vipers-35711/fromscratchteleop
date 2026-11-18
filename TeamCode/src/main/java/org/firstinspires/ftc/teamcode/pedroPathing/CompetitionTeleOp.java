@@ -94,6 +94,12 @@ public class CompetitionTeleOp extends OpMode {
     public static double AIM_POWER_PER_DEG = 0.02;
     public static double AIM_MAX_POWER = 0.35;
     public static double AIM_TOLERANCE_DEG = 0.8;
+    /**
+     * Camera-to-barrel angle. Aim until tx equals this instead of 0, so the CAMERA can be
+     * mounted off to the side while the SHOOTER points where it should. 0 = camera is parallel
+     * to the barrel (or mounted on the turret along the barrel).
+     */
+    public static double AIM_OFFSET_DEG = 0;
 
     private enum Mode { NORMAL, MOVE_ONLY, SHOOT_ONLY }
 
@@ -286,8 +292,11 @@ public class CompetitionTeleOp extends OpMode {
         if (mechAllowed) {
             if (gamepad1.dpad_left || gamepad2.dpad_left) turretPower = -TURRET_MANUAL_POWER;
             else if (gamepad1.dpad_right || gamepad2.dpad_right) turretPower = TURRET_MANUAL_POWER;
-            else if (haveTag && freshTag() && Math.abs(tx) > AIM_TOLERANCE_DEG) {
-                turretPower = clamp(AIM_POWER_PER_DEG * tx, -AIM_MAX_POWER, AIM_MAX_POWER);
+            else if (haveTag && freshTag()) {
+                double aimError = tx - AIM_OFFSET_DEG;
+                if (Math.abs(aimError) > AIM_TOLERANCE_DEG) {
+                    turretPower = clamp(AIM_POWER_PER_DEG * aimError, -AIM_MAX_POWER, AIM_MAX_POWER);
+                }
             }
         }
         setTurretPower(turretPower);

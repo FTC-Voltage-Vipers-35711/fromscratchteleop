@@ -48,6 +48,8 @@ public class LimelightAim extends OpMode {
     public static double AIM_POWER_PER_DEG = 0.03;         // continuous mode: power per deg tx
     public static double AIM_MAX_POWER = 0.6;
     public static double AIM_TOLERANCE_DEG = 0.8;
+    /** Camera-to-barrel angle; aim until tx equals this. 0 = camera parallel to the barrel. */
+    public static double AIM_OFFSET_DEG = 0;
     public static boolean AIM_INVERT = false;              // flip if the turret runs away
 
     // ---- Approach ----
@@ -150,15 +152,16 @@ public class LimelightAim extends OpMode {
         boolean fresh = haveTarget && (System.currentTimeMillis() - lastSeenMs) < MAX_STALE_MS;
 
         // ---- Turret ----
-        boolean aimed = aimEnabled && fresh && Math.abs(tx) > AIM_TOLERANCE_DEG;
+        double aimError = tx - AIM_OFFSET_DEG;
+        boolean aimed = aimEnabled && fresh && Math.abs(aimError) > AIM_TOLERANCE_DEG;
         if (turret != null) {
             if (turret.isContinuous()) {
                 turret.setPower(aimed
-                        ? clamp((AIM_INVERT ? -1 : 1) * AIM_POWER_PER_DEG * tx, -AIM_MAX_POWER, AIM_MAX_POWER)
+                        ? clamp((AIM_INVERT ? -1 : 1) * AIM_POWER_PER_DEG * aimError, -AIM_MAX_POWER, AIM_MAX_POWER)
                         : 0);
             } else {
                 if (aimed) {
-                    double step = clamp(AIM_KP * tx, -AIM_MAX_STEP_DEG, AIM_MAX_STEP_DEG);
+                    double step = clamp(AIM_KP * aimError, -AIM_MAX_STEP_DEG, AIM_MAX_STEP_DEG);
                     turretDeg += AIM_INVERT ? -step : step;
                 }
                 turretDeg = clamp(turretDeg, TURRET_MIN_DEG, TURRET_MAX_DEG);
