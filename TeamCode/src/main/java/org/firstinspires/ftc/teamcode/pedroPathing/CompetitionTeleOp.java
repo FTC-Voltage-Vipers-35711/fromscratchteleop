@@ -1,0 +1,374 @@
+package org.firstinspires.ftc.teamcode.pedroPathing;
+
+import com.bylazar.configurables.annotations.Configurable;
+import com.pedropathing.follower.Follower;
+import com.qualcomm.hardware.limelightvision.LLResult;
+import com.qualcomm.hardware.limelightvision.LLResultTypes;
+import com.qualcomm.hardware.limelightvision.Limelight3A;
+import com.qualcomm.robotcore.eventloop.opmode.OpMode;
+import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
+import com.qualcomm.robotcore.hardware.DcMotor;
+
+import java.util.List;
+
+/**
+ * Competition TeleOp.
+ *
+ * Driver (gamepad 1):
+ *   left stick ............ forward / strafe        right stick X ....... turn
+ *   left trigger .......... intake                  left bumper ......... intake reverse
+ *   right trigger ......... shoot (RPM from Limelight range)   right bumper ... flywheel reverse
+ *   dpad left / right ..... turret manual override  (auto-aim whenever a tag is visible)
+ *   back paddle right ..... speed up    10% -> 50% -> 100% -> 10% (wraps)
+ *   back paddle left ...... speed down  100% -> 50% -> 10% -> 100% (wraps)
+ *   A ..................... movement-only mode (mechanisms off)
+ *   B ..................... shooting-only mode (drivetrain off)
+ *   A or B again .......... back to normal
+ *
+ * Speed paddles scale the drivetrain only, never the turret, intake or flywheel.
+ *
+ * Back paddles are not a standard FTC button. They are read as options/start (right) and
+ * share/back (left); run "Test Gamepad (Built-in)" to see which one your controller reports.
+ */
+@Configurable
+@TeleOp(name = "Competition TeleOp", group = "Main")
+public class CompetitionTeleOp extends OpMode {
+
+    // ---- Limelight ----
+    public static String LIMELIGHT_NAME = "limelight";
+    public static int PIPELINE = 1;
+    public static int TARGET_TAG_ID = 0;          // 0 = biggest tag wins
+    public static double MAX_STALE_MS = 150;
+
+    // ---- Drive (same feel as PID Drive TeleOp) ----
+    public static double STICK_DEADBAND = 0.06;
+    public static double RAMP_PER_SECOND = 1.0;
+    public static double HEADING_KP = 0.8;
+    public static double HEADING_KD = 0.15;
+    public static double HEADING_MAX_POWER = 0.55;
+    public static double HEADING_DEADBAND_RAD = Math.toRadians(0.5);
+    public static double HEADING_RATE_DEADBAND = 0.10;
+    public static double TURN_HOLD_RAMP_PER_SECOND = 6.0;
+    public static double LINE_KP = 0.04;
+    public static double LINE_MAX_POWER = 0.25;
+    public static double LINE_RELOCK_INCHES = 10;
+
+    /** Speed paddle steps, smallest first. */
+    public static double[] SPEED_LEVELS = {0.10, 0.50, 1.00};
+
+    // ---- Mechanisms ----
+    public static String INTAKE_NAME = "intakeMotor";
+    public static double INTAKE_POWER = 1.0;
+    public static double INTAKE_REVERSE_POWER = -1.0;
+    public static double TRIGGER_DEADBAND = 0.15;
+
+    public static double SHOOTER_REVERSE_POWER = -0.5;
+    public static double SHOOT_FALLBACK_POWER = 0.6;   // used when no range is available
+    public static double SHOOTER_RPM_AT_FULL_POWER = 6000;
+
+    public static double TURRET_MANUAL_POWER = 0.30;
+    public static double AIM_POWER_PER_DEG = 0.03;
+    public static double AIM_MAX_POWER = 0.6;
+    public static double AIM_TOLERANCE_DEG = 0.8;
+
+    private enum Mode { NORMAL, MOVE_ONLY, SHOOT_ONLY }
+
+    private Limelight3A limelight;
+    private Turret turret;
+    private Follower follower;
+    private DcMotor shooterA, shooterB, intake;
+
+    private Mode mode = Mode.NORMAL;
+    private int speedIndex = SPEED_LEVELS.length - 1;   // start at full speed
+
+    // Heading hold state
+    private double targetHeading, prevHeading, headingRate;
+    private long prevNanos;
+    private double slewForward, slewStrafe, slewTurn;
+    private boolean lockActive;
+    private double lockX, lockY;
+
+    // Mechanism state (only write when it changes)
+    private double lastTurretPower = Double.NaN, lastShooterPower = Double.NaN, lastIntakePower = Double.NaN;
+
+    // Last seen tag
+    private boolean haveTag;
+    private int tagId = -1;
+    private double tx, ty, ta;
+    private long lastSeenMs;
+
+    @Override
+    public void init() {
+        try {
+            limelight = hardwareMap.get(Limelight3A.class, LIMELIGHT_NAME);
+            limelight.pipelineSwitch(PIPELINE);
+            limelight.setPollRateHz(50);
+            limelight.start();
+        } catch (Exception e) {
+            limelight = null;
+        }
+
+        turret = Turret.find(hardwareMap);
+
+        try {
+            intake = hardwareMap.get(DcMotor.class, INTAKE_NAME);
+            intake.setMode(DcMotor.RunMode.RUN_USING_ENCODER);
+        } catch (Exception ignored) { }
+
+        for (String name : LimelightAim.SHOOTER_NAMES) {
+            if (shooterA == null) {
+                try {
+                    DcMotor m = hardwareMap.get(DcMotor.class, name);
+                    if (m != null) {
+                        m.setMode(DcMotor.RunMode.RUN_USING_ENCODER);
+                        shooterA = m;
+                    }
+                } catch (Exception ignored) { }
+            } else if (shooterB == null) {
+                try {
+                    DcMotor m = hardwareMap.get(DcMotor.class, name);
+                    if (m != null) {
+                        m.setMode(DcMotor.RunMode.RUN_USING_ENCODER);
+                        shooterB = m;
+                    }
+                } catch (Exception ignored) { }
+            }
+        }
+
+        try {
+            follower = Constants.createFollower(hardwareMap);
+            follower.setStartingPose(new com.pedropathing.geometry.Pose(0, 0, 0));
+        } catch (Exception e) {
+            follower = null;
+        }
+
+        telemetry.addData("limelight", limelight != null ? "ok" : "missing");
+        telemetry.addData("turret", turret == null ? "missing" : turret.describe());
+        telemetry.addData("drivetrain", follower != null ? "ok" : "missing");
+        telemetry.update();
+    }
+
+    @Override
+    public void start() {
+        if (follower != null) follower.startTeleopDrive(true);
+        prevNanos = System.nanoTime();
+        if (follower != null) targetHeading = follower.getPose().getHeading();
+        prevHeading = targetHeading;
+    }
+
+    @Override
+    public void loop() {
+        long nowNano = System.nanoTime();
+        double dt = Math.min((nowNano - prevNanos) / 1e9, 0.1);
+        prevNanos = nowNano;
+
+        if (follower != null) follower.update();
+
+        // ---- Modes ----
+        if (gamepad1.aWasPressed()) mode = mode == Mode.MOVE_ONLY ? Mode.NORMAL : Mode.MOVE_ONLY;
+        if (gamepad1.bWasPressed()) mode = mode == Mode.SHOOT_ONLY ? Mode.NORMAL : Mode.SHOOT_ONLY;
+
+        // ---- Speed paddles (drivetrain only) ----
+        if (paddleRightPressed()) speedIndex = (speedIndex + 1) % SPEED_LEVELS.length;
+        if (paddleLeftPressed()) speedIndex = (speedIndex + SPEED_LEVELS.length - 1) % SPEED_LEVELS.length;
+        double speedScale = SPEED_LEVELS[speedIndex];
+
+        boolean driveAllowed = mode != Mode.SHOOT_ONLY;
+        boolean mechAllowed = mode != Mode.MOVE_ONLY;
+        double heading = follower != null ? follower.getPose().getHeading() : 0;
+
+        // ---- Drive ----
+        double forward = driveAllowed ? deadband(-gamepad1.left_stick_y) * speedScale : 0;
+        double strafe = driveAllowed ? deadband(-gamepad1.left_stick_x) * speedScale : 0;
+        double turnStick = driveAllowed ? deadband(-gamepad1.right_stick_x) * speedScale : 0;
+
+        boolean turning = Math.abs(turnStick) > 0;
+        double turnCmd;
+        double headingError = 0;
+        if (turning || !driveAllowed) {
+            targetHeading = heading;
+            turnCmd = turnStick;
+        } else {
+            double rawRate = wrapPi(heading - prevHeading) / Math.max(dt, 1e-3);
+            headingRate = 0.3 * headingRate + 0.7 * rawRate;
+            headingError = wrapPi(targetHeading - heading);
+            boolean settled = Math.abs(headingError) < HEADING_DEADBAND_RAD
+                    && Math.abs(headingRate) < HEADING_RATE_DEADBAND;
+            turnCmd = settled ? 0 : clamp(HEADING_KP * headingError - HEADING_KD * headingRate,
+                    -HEADING_MAX_POWER, HEADING_MAX_POWER);
+        }
+        prevHeading = heading;
+
+        // Straight-line lock while driving straight
+        boolean forwardOnly = driveAllowed && !turning && forward != 0 && strafe == 0;
+        boolean strafeOnly = driveAllowed && !turning && strafe != 0 && forward == 0;
+        double forwardCmd = forward, strafeCmd = strafe;
+        if (follower != null && (forwardOnly || strafeOnly)) {
+            if (!lockActive) {
+                lockActive = true;
+                lockX = follower.getPose().getX();
+                lockY = follower.getPose().getY();
+            }
+            double dx = follower.getPose().getX() - lockX;
+            double dy = follower.getPose().getY() - lockY;
+            double cross = forwardOnly
+                    ? dx * -Math.sin(heading) + dy * Math.cos(heading)
+                    : dx * Math.cos(heading) + dy * Math.sin(heading);
+            if (Math.abs(cross) > LINE_RELOCK_INCHES) {
+                lockX = follower.getPose().getX();
+                lockY = follower.getPose().getY();
+                cross = 0;
+            }
+            double correction = clamp(-LINE_KP * cross, -LINE_MAX_POWER, LINE_MAX_POWER);
+            if (forwardOnly) strafeCmd += correction; else forwardCmd += correction;
+        } else {
+            lockActive = false;
+        }
+
+        double driveStep = RAMP_PER_SECOND * dt;
+        double turnStep = (turning ? RAMP_PER_SECOND : TURN_HOLD_RAMP_PER_SECOND) * dt;
+        slewForward = slew(slewForward, clamp(forwardCmd, -1, 1), driveStep);
+        slewStrafe = slew(slewStrafe, clamp(strafeCmd, -1, 1), driveStep);
+        slewTurn = slew(slewTurn, clamp(turnCmd, -1, 1), turnStep);
+
+        if (follower != null) follower.setTeleOpDrive(slewForward, slewStrafe, slewTurn, true);
+
+        // ---- Limelight ----
+        updateTag();
+
+        // ---- Turret: manual override, else auto-aim ----
+        double turretPower = 0;
+        if (mechAllowed) {
+            if (gamepad1.dpad_left) turretPower = -TURRET_MANUAL_POWER;
+            else if (gamepad1.dpad_right) turretPower = TURRET_MANUAL_POWER;
+            else if (haveTag && freshTag() && Math.abs(tx) > AIM_TOLERANCE_DEG) {
+                turretPower = clamp(AIM_POWER_PER_DEG * tx, -AIM_MAX_POWER, AIM_MAX_POWER);
+            }
+        }
+        setTurretPower(turretPower);
+
+        // ---- Shooter: RPM from range, reverse on right bumper ----
+        double range = ShooterCalc.distanceFromArea(ta);
+        double wantedRpm = ShooterCalc.rpmForDistance(range);
+        double shooterPower = 0;
+        if (mechAllowed) {
+            if (gamepad1.right_bumper) {
+                shooterPower = SHOOTER_REVERSE_POWER;
+            } else if (gamepad1.right_trigger > TRIGGER_DEADBAND) {
+                shooterPower = Double.isNaN(wantedRpm)
+                        ? SHOOT_FALLBACK_POWER
+                        : clamp(wantedRpm / SHOOTER_RPM_AT_FULL_POWER, 0, 1);
+            }
+        }
+        setShooterPower(shooterPower);
+
+        // ---- Intake ----
+        double intakePower = 0;
+        if (mechAllowed) {
+            if (gamepad1.left_bumper) intakePower = INTAKE_REVERSE_POWER;
+            else if (gamepad1.left_trigger > TRIGGER_DEADBAND) intakePower = INTAKE_POWER * gamepad1.left_trigger;
+        }
+        setIntakePower(intakePower);
+
+        // ---- Telemetry ----
+        telemetry.addLine("---- DRIVE ----");
+        telemetry.addData("mode", mode);
+        telemetry.addData("speed level %", Math.round(speedScale * 100));
+        telemetry.addData("heading error deg", Math.toDegrees(headingError));
+        telemetry.addLine("---- MECH ----");
+        telemetry.addData("tag id", haveTag ? tagId : -1);
+        telemetry.addData("tx deg", tx);
+        telemetry.addData("range in", range);
+        telemetry.addData("wanted rpm", wantedRpm);
+        telemetry.addData("shooter power", shooterPower);
+        telemetry.addData("turret power", turretPower);
+        telemetry.addData("intake power", intakePower);
+        telemetry.update();
+    }
+
+    // ---- helpers ----
+
+    private boolean paddleRightPressed() {
+        return gamepad1.optionsWasPressed() || gamepad1.startWasPressed();
+    }
+
+    private boolean paddleLeftPressed() {
+        return gamepad1.shareWasPressed() || gamepad1.backWasPressed();
+    }
+
+    private void updateTag() {
+        if (limelight == null) {
+            haveTag = false;
+            return;
+        }
+        LLResult result = limelight.getLatestResult();
+        if (result == null || !result.isValid()) return;
+        List<LLResultTypes.FiducialResult> tags = result.getFiducialResults();
+        if (tags == null || tags.isEmpty()) {
+            haveTag = false;
+            return;
+        }
+        LLResultTypes.FiducialResult best = null;
+        for (LLResultTypes.FiducialResult t : tags) {
+            if (TARGET_TAG_ID != 0 && t.getFiducialId() != TARGET_TAG_ID) continue;
+            if (best == null || t.getTargetArea() > best.getTargetArea()) best = t;
+        }
+        if (best == null) return;
+        tx = best.getTargetXDegrees();
+        ty = best.getTargetYDegrees();
+        ta = best.getTargetArea();
+        tagId = best.getFiducialId();
+        lastSeenMs = System.currentTimeMillis();
+        haveTag = true;
+    }
+
+    private boolean freshTag() {
+        return haveTag && (System.currentTimeMillis() - lastSeenMs) < MAX_STALE_MS;
+    }
+
+    private void setTurretPower(double power) {
+        if (turret == null || power == lastTurretPower) return;
+        lastTurretPower = power;
+        turret.setPower(power);
+    }
+
+    private void setShooterPower(double power) {
+        if (power == lastShooterPower) return;
+        lastShooterPower = power;
+        if (shooterA != null) shooterA.setPower(power);
+        if (shooterB != null) shooterB.setPower(LimelightAim.SHOOTER_B_REVERSED ? -power : power);
+    }
+
+    private void setIntakePower(double power) {
+        if (intake == null || power == lastIntakePower) return;
+        lastIntakePower = power;
+        intake.setPower(power);
+    }
+
+    private static double deadband(double v) {
+        return Math.abs(v) < STICK_DEADBAND ? 0 : v;
+    }
+
+    private static double slew(double current, double target, double step) {
+        return current + clamp(target - current, -step, step);
+    }
+
+    private static double clamp(double v, double lo, double hi) {
+        return Math.max(lo, Math.min(hi, v));
+    }
+
+    private static double wrapPi(double a) {
+        while (a > Math.PI) a -= 2 * Math.PI;
+        while (a <= -Math.PI) a += 2 * Math.PI;
+        return a;
+    }
+
+    @Override
+    public void stop() {
+        if (follower != null) follower.breakFollowing();
+        if (limelight != null) limelight.stop();
+        if (turret != null) turret.stop();
+        setShooterPower(0);
+        setIntakePower(0);
+    }
+}
