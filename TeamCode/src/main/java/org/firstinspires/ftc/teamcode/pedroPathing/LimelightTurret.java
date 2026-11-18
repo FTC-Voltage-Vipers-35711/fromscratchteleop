@@ -71,8 +71,8 @@ public class LimelightTurret extends OpMode {
      * If tx does not move at all, the camera is not on the turret and no sign can help.
      */
     public static boolean AUTO_SIGN = true;
-    public static double PROBE_POWER = 0.15;
-    public static double PROBE_MS = 500;
+    public static double PROBE_POWER = 0.22;
+    public static double PROBE_MS = 700;
 
     // ---- Turret travel guard ----
     /**
