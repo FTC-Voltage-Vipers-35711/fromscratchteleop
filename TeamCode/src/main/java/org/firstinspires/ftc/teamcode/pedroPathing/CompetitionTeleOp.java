@@ -100,6 +100,10 @@ public class CompetitionTeleOp extends OpMode {
     /** Hive tags used for the distance, same pair as the turret aim. */
     public static int[] BLUE_HIVE_TAGS = {39, 40};
     public static int[] HIVE_TAGS = BLUE_HIVE_TAGS;
+    /** Aim at the midpoint of the two hive tags instead of one of them. */
+    public static boolean AIM_HIVE_MIDPOINT = true;
+    /** Keep a hive tag's last angle this long when it leaves the frame. */
+    public static double TAG_MEMORY_MS = 3000;
 
     /** goBILDA 5202 13.7:1: 28 CPR x 13.7. Change if the shooter gearing differs. */
     public static double SHOOTER_TICKS_PER_REV = 383.6;
@@ -170,6 +174,10 @@ public class CompetitionTeleOp extends OpMode {
     private double tx, ty, ta;
     /** Area of the biggest hive tag only, used for the shot distance. */
     private double hiveTa;
+
+    // Per-hive-tag angle memory, so the midpoint does not jump when one tag leaves the frame.
+    private final double[] hiveTxMem = {Double.NaN, Double.NaN};
+    private final long[] hiveStamp = {0, 0};
     private long lastSeenMs;
     private long lastLogMs;
 
@@ -405,7 +413,7 @@ public class CompetitionTeleOp extends OpMode {
         telemetry.addData("speed level %", Math.round(speedScale * 100));
         telemetry.addData("heading error deg", Math.toDegrees(headingError));
         telemetry.addLine("---- MECH ----");
-        telemetry.addData("tag id", haveTag ? tagId : -1);
+        telemetry.addData("tag id", haveTag ? (tagId < 0 ? "midpoint x" + (-tagId) : tagId) : -1);
         telemetry.addData("tx deg", tx);
         telemetry.addData("range in", range);
         telemetry.addData("hive ta", hiveTa);
@@ -469,18 +477,54 @@ public class CompetitionTeleOp extends OpMode {
         }
         LLResultTypes.FiducialResult best = null;
         hiveTa = 0;
+        long nowMs = System.currentTimeMillis();
         for (LLResultTypes.FiducialResult t : tags) {
-            if (isHiveTag(t.getFiducialId())) hiveTa = Math.max(hiveTa, t.getTargetArea());
+            int hiveIdx = hiveIndex(t.getFiducialId());
+            if (hiveIdx >= 0) {
+                hiveTa = Math.max(hiveTa, t.getTargetArea());
+                hiveTxMem[hiveIdx] = t.getTargetXDegrees();
+                hiveStamp[hiveIdx] = nowMs;
+            }
             if (TARGET_TAG_ID != 0 && t.getFiducialId() != TARGET_TAG_ID) continue;
             if (best == null || t.getTargetArea() > best.getTargetArea()) best = t;
         }
+
+        if (AIM_HIVE_MIDPOINT) {
+            // Average whatever hive tags are visible, remembering each one for TAG_MEMORY_MS.
+            double sum = 0;
+            int n = 0;
+            for (int i = 0; i < hiveTxMem.length; i++) {
+                if (!Double.isNaN(hiveTxMem[i]) && nowMs - hiveStamp[i] < TAG_MEMORY_MS) {
+                    sum += hiveTxMem[i];
+                    n++;
+                }
+            }
+            if (n > 0) {
+                tx = sum / n;
+                ty = 0;
+                ta = hiveTa;
+                tagId = -n;                     // negative = midpoint of n hive tags
+                lastSeenMs = nowMs;
+                haveTag = true;
+                return;
+            }
+        }
+
         if (best == null) return;
         tx = best.getTargetXDegrees();
         ty = best.getTargetYDegrees();
         ta = best.getTargetArea();
         tagId = best.getFiducialId();
-        lastSeenMs = System.currentTimeMillis();
+        lastSeenMs = nowMs;
         haveTag = true;
+    }
+
+    private int hiveIndex(int id) {
+        if (HIVE_TAGS == null) return -1;
+        for (int i = 0; i < HIVE_TAGS.length && i < hiveTxMem.length; i++) {
+            if (HIVE_TAGS[i] == id) return i;
+        }
+        return -1;
     }
 
     private boolean isHiveTag(int id) {
