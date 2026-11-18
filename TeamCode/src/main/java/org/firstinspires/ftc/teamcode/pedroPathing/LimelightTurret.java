@@ -65,6 +65,15 @@ public class LimelightTurret extends OpMode {
     public static double STALE_HOLD_MS = 400;
     public static double MANUAL_POWER = 0.18;
 
+    // ---- Direction self-calibration ----
+    /**
+     * Nudges the turret, watches which way tx moves, and derives the sign the aim loop needs.
+     * If tx does not move at all, the camera is not on the turret and no sign can help.
+     */
+    public static boolean AUTO_SIGN = true;
+    public static double PROBE_POWER = 0.15;
+    public static double PROBE_MS = 500;
+
     // ---- Turret travel guard ----
     /**
      * Continuous servos have no position feedback, so travel is dead-reckoned from commanded
@@ -94,6 +103,13 @@ public class LimelightTurret extends OpMode {
     /** Tag we are locked onto, so tiny area differences cannot steal the target. */
     private int lockedTagId = -1;
     private long lockedSeenMs;
+
+    // Sign calibration
+    private int aimSign = 1;
+    private int probeState;           // 0 = waiting for a tag, 1 = probing, 2 = done
+    private double probeTx0;
+    private long probeStartMs;
+    private String probeResult = "not run";
 
     // last target
     private boolean haveTag;
@@ -125,6 +141,7 @@ public class LimelightTurret extends OpMode {
     @Override
     public void loop() {
         if (gamepad1.aWasPressed()) autoAim = !autoAim;
+        if (gamepad1.bWasPressed()) { probeState = 0; probeResult = "re-probing"; }
         if (gamepad1.yWasPressed()) Turret.INVERT = !Turret.INVERT;
 
         readTarget();
@@ -136,6 +153,8 @@ public class LimelightTurret extends OpMode {
         double aimError = tx - AIM_OFFSET_DEG;
         double turretPower = 0;
 
+        if (turret != null && AUTO_SIGN) runSignProbe(fresh);
+
         if (turret != null) {
             if (gamepad1.dpad_left) {
                 turretPower = -MANUAL_POWER;
@@ -144,7 +163,7 @@ public class LimelightTurret extends OpMode {
                 turretPower = MANUAL_POWER;
                 resetPid();
             } else if (autoAim && haveTag && (System.currentTimeMillis() - lastSeenMs) < STALE_HOLD_MS) {
-                turretPower = pidStep(aimError);
+                turretPower = aimSign * pidStep(aimError);
             } else {
                 resetPid();
             }
@@ -176,6 +195,8 @@ public class LimelightTurret extends OpMode {
         telemetry.addData("locked tag", lockedTagId);
         telemetry.addData("hive tags", java.util.Arrays.toString(HIVE_TAGS));
         telemetry.addData("alliance", ALLIANCE);
+        telemetry.addData("aim sign", aimSign);
+        telemetry.addData("sign probe", probeResult);
         telemetry.addData("turret angle est", turretAngleDeg);
         telemetry.addData("limit +/- deg", TURRET_LIMIT_DEG);
         telemetry.addData("turret", turret == null ? "NOT FOUND" : turret.describe());
@@ -192,6 +213,42 @@ public class LimelightTurret extends OpMode {
                     limelight == null ? "noconfig" : reachable ? "ok" : "unreachable",
                     haveTag ? tagId : -1, tagList, tx, aimError, deriv, ta, turretPower, settled, fresh, autoAim, Turret.INVERT));
         }
+    }
+
+    /**
+     * Pushes +PROBE_POWER for PROBE_MS and compares tx before/after.
+     * tx increasing means +power turns the camera away from the tag, so the loop needs -1.
+     */
+    private void runSignProbe(boolean fresh) {
+        long now = System.currentTimeMillis();
+        if (probeState == 2) return;
+        if (probeState == 0) {
+            if (!fresh) { turret.setPower(0); return; }      // wait until a tag is visible
+            probeTx0 = tx;
+            probeStartMs = now;
+            probeState = 1;
+            turret.setPower(PROBE_POWER);
+            return;
+        }
+        // probing
+        if (now - probeStartMs < PROBE_MS) {
+            turret.setPower(PROBE_POWER);
+            return;
+        }
+        turret.setPower(0);
+        double delta = tx - probeTx0;
+        if (Math.abs(delta) < 0.5) {
+            aimSign = 1;
+            probeResult = String.format("NO MOVEMENT (d=%.2f) - camera may not be on the turret", delta);
+        } else if (delta > 0) {
+            aimSign = -1;
+            probeResult = String.format("sign -1 (d=%.2f)", delta);
+        } else {
+            aimSign = 1;
+            probeResult = String.format("sign +1 (d=%.2f)", delta);
+        }
+        probeState = 2;
+        resetPid();
     }
 
     /**
