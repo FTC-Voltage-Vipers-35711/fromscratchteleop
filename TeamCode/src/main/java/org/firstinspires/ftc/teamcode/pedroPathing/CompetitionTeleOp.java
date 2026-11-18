@@ -353,6 +353,12 @@ public class CompetitionTeleOp extends OpMode {
         telemetry.addData("turret power", turretPower);
         telemetry.addData("intake power", intakePower);
         telemetry.addData("drivetrain", follower == null ? "MISSING" : "ok");
+        // "ok" at init only means the config entry exists. This is the real reachability state.
+        com.qualcomm.hardware.limelightvision.LLStatus llSt = limelight != null ? limelight.getStatus() : null;
+        String llHealth = limelight == null ? "not in config"
+                : llSt == null ? "UNREACHABLE (no usb/net link)"
+                : "ok " + Math.round(llSt.getFps()) + " fps, pipe " + llSt.getPipelineIndex();
+        telemetry.addData("limelight", llHealth);
         telemetry.addData("sticks f/s/t", String.format("%.2f / %.2f / %.2f", forward, strafe, turnStick));
         telemetry.addData("ramped f/s/t", String.format("%.2f / %.2f / %.2f", slewForward, slewStrafe, slewTurn));
         telemetry.addData("ramp s / max power", RAMP_SECONDS + " / " + MAX_DRIVE_POWER);
@@ -362,9 +368,10 @@ public class CompetitionTeleOp extends OpMode {
         if (nowMs - lastLogMs > 1000) {
             lastLogMs = nowMs;
             android.util.Log.i("TELEOP_TELEM", String.format(
-                    "mode=%s drive=%s follower=%s speed=%.2f sticks=%.2f/%.2f/%.2f slew=%.2f/%.2f/%.2f tag=%d tx=%.1f range=%.1f shooter=%.2f",
+                    "mode=%s drive=%s follower=%s speed=%.2f sticks=%.2f/%.2f/%.2f slew=%.2f/%.2f/%.2f tag=%d tx=%.1f range=%.1f shooter=%.2f ll=%s",
                     mode, driveAllowed, follower != null, speedScale, forward, strafe, turnStick,
-                    slewForward, slewStrafe, slewTurn, haveTag ? tagId : -1, tx, range, shooterPower));
+                    slewForward, slewStrafe, slewTurn, haveTag ? tagId : -1, tx, range, shooterPower,
+                    limelight == null ? "noconfig" : (limelight.getStatus() == null ? "unreachable" : "ok")));
         }
     }
 
