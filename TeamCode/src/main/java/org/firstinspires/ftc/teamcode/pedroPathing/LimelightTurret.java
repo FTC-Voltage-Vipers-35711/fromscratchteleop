@@ -61,6 +61,9 @@ public class LimelightTurret extends OpMode {
     public static double SETTLE_MS = 250;
     /** Keep using a hive tag's last angle this long after it leaves the frame. */
     public static double TAG_MEMORY_MS = 3000;
+    /** Repeated misses push the nudge power up to this multiple. */
+    public static double ADAPT_MAX = 2.5;
+    public static double ADAPT_STEP = 0.15;
 
     // ---- Aim PID (camera is on the turret, so this is a moving-target loop) ----
     public static double KP = 0.020;
@@ -130,6 +133,7 @@ public class LimelightTurret extends OpMode {
     private boolean nudging;
     private long nudgeStartMs, settleStartMs;
     private double nudgeDir;
+    private double adapt = 1, errAtNudge;
 
     // Per-hive-tag memory so the midpoint does not jump when a tag leaves the frame
     private final double[] hiveTxMem = {Double.NaN, Double.NaN};
@@ -245,6 +249,7 @@ public class LimelightTurret extends OpMode {
         telemetry.addData("d(err)/dt", deriv);
         telemetry.addData("settled", settled);
         telemetry.addData("mode", AIM_MODE + " box=" + BOX_DEG + " deg");
+        telemetry.addData("adaptive gain", adapt);
         telemetry.addData("power", turretPower);
         telemetry.addData("locked tag", lockedTagId);
         telemetry.addData("hive tags", java.util.Arrays.toString(HIVE_TAGS));
@@ -343,11 +348,17 @@ public class LimelightTurret extends OpMode {
         }
         if (!nudging) {
             if (now - settleStartMs < SETTLE_MS) return 0;   // still coasting
+            // Adaptive: if the last nudge did not shrink the error, push harder next time.
+            if (!Double.isNaN(errAtNudge)) {
+                if (Math.abs(err) > Math.abs(errAtNudge) - 0.5) adapt = Math.min(ADAPT_MAX, adapt + ADAPT_STEP);
+                else adapt = Math.max(1.0, adapt * 0.85);
+            }
+            errAtNudge = err;
             nudging = true;
             nudgeStartMs = now;
             nudgeDir = aimSign * Math.signum(err);
         }
-        if (now - nudgeStartMs < NUDGE_MS) return nudgeDir * NUDGE_POWER;
+        if (now - nudgeStartMs < NUDGE_MS) return nudgeDir * NUDGE_POWER * adapt;
         nudging = false;
         settleStartMs = now;
         return 0;

@@ -96,10 +96,11 @@ public class CompetitionTeleOp extends OpMode {
     public static double SHOOT_FALLBACK_POWER = 0.6;   // used when no range is available
     public static double SHOOTER_RPM_AT_FULL_POWER = 6000;
 
-    public static double TURRET_MANUAL_POWER = 0.18;
-    public static double AIM_POWER_PER_DEG = 0.02;
-    public static double AIM_MAX_POWER = 0.35;
-    public static double AIM_TOLERANCE_DEG = 0.8;
+    public static double TURRET_MANUAL_POWER = TurretAim.MANUAL_POWER;
+    /** Lost-target sweep. */
+    public static double SEARCH_POWER = 0.12;
+    public static double SEARCH_SWEEP_MS = 1500;
+    public static double SEARCH_DELAY_MS = 600;
     /**
      * Camera-to-barrel angle. Aim until tx equals this instead of 0, so the CAMERA can be
      * mounted off to the side while the SHOOTER points where it should. 0 = camera is parallel
@@ -111,6 +112,10 @@ public class CompetitionTeleOp extends OpMode {
 
     private Limelight3A limelight;
     private Turret turret;
+    private final TurretAim aim = new TurretAim();
+    private long sweepStartMs;
+    private double searchDir = 1;
+    private long lastFrameMs;
     private Follower follower;
     private DcMotor shooterA, shooterB, intake;
 
@@ -293,16 +298,22 @@ public class CompetitionTeleOp extends OpMode {
         // ---- Limelight ----
         updateTag();
 
-        // ---- Turret: manual override, else auto-aim ----
+        // ---- Turret: manual override, else box aim, else search sweep ----
         double turretPower = 0;
         if (mechAllowed) {
-            if (gamepad1.dpad_left || gamepad2.dpad_left) turretPower = -TURRET_MANUAL_POWER;
-            else if (gamepad1.dpad_right || gamepad2.dpad_right) turretPower = TURRET_MANUAL_POWER;
-            else if (haveTag && freshTag()) {
-                double aimError = tx - AIM_OFFSET_DEG;
-                if (Math.abs(aimError) > AIM_TOLERANCE_DEG) {
-                    turretPower = clamp(AIM_POWER_PER_DEG * aimError, -AIM_MAX_POWER, AIM_MAX_POWER);
+            boolean freshAim = haveTag && freshTag();
+            if (gamepad1.dpad_left || gamepad2.dpad_left) {
+                turretPower = aim.manual(-1);
+            } else if (gamepad1.dpad_right || gamepad2.dpad_right) {
+                turretPower = aim.manual(1);
+            } else if (freshAim) {
+                turretPower = aim.update(tx - AIM_OFFSET_DEG, true, System.currentTimeMillis());
+            } else if (System.currentTimeMillis() - lastFrameMs > SEARCH_DELAY_MS) {
+                if (System.currentTimeMillis() - sweepStartMs > SEARCH_SWEEP_MS) {
+                    searchDir = -searchDir;
+                    sweepStartMs = System.currentTimeMillis();
                 }
+                turretPower = aim.manual(searchDir);
             }
         }
         setTurretPower(turretPower);
@@ -351,6 +362,8 @@ public class CompetitionTeleOp extends OpMode {
         telemetry.addData("shoot source", SHOOT_FROM_LIMELIGHT ? "limelight rpm" : "trigger");
         telemetry.addData("shooter power", shooterPower);
         telemetry.addData("turret power", turretPower);
+        telemetry.addData("aim gain / sign", aim.getAdapt() + " / " + aim.getAimSign());
+        telemetry.addData("turret angle est", aim.getAngleDeg());
         telemetry.addData("intake power", intakePower);
         telemetry.addData("drivetrain", follower == null ? "MISSING" : "ok");
         // "ok" at init only means the config entry exists. This is the real reachability state.
@@ -394,6 +407,7 @@ public class CompetitionTeleOp extends OpMode {
         }
         LLResult result = limelight.getLatestResult();
         if (result == null || !result.isValid()) return;
+        lastFrameMs = System.currentTimeMillis();
         List<LLResultTypes.FiducialResult> tags = result.getFiducialResults();
         if (tags == null || tags.isEmpty()) {
             haveTag = false;
