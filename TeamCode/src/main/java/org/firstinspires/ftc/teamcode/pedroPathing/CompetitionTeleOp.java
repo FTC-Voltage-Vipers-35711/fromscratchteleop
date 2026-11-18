@@ -359,8 +359,9 @@ public class CompetitionTeleOp extends OpMode {
     private void setShooterPower(double power) {
         if (power == lastShooterPower) return;
         lastShooterPower = power;
-        if (shooterA != null) shooterA.setPower(power);
-        if (shooterB != null) shooterB.setPower(LimelightAim.SHOOTER_B_REVERSED ? -power : power);
+        double p = LimelightAim.SHOOTER_INVERT ? -power : power;
+        if (shooterA != null) shooterA.setPower(p);
+        if (shooterB != null) shooterB.setPower(LimelightAim.SHOOTER_B_REVERSED ? -p : p);
     }
 
     private void setIntakePower(double power) {

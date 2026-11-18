@@ -42,12 +42,14 @@ public class ShooterTest extends OpMode {
     public void loop() {
         power = gamepad1.x ? 1.0 : gamepad1.b ? 0.5 : gamepad1.a ? 0.25 : 0;
 
-        if (a != null) a.setPower(power);
-        if (b != null) b.setPower(LimelightAim.SHOOTER_B_REVERSED ? -power : power);
+        double p = LimelightAim.SHOOTER_INVERT ? -power : power;
+        if (a != null) a.setPower(p);
+        if (b != null) b.setPower(LimelightAim.SHOOTER_B_REVERSED ? -p : p);
 
         telemetry.addData("shooter A", a == null ? "not found" : a.getPower());
         telemetry.addData("shooter B", b == null ? "not found" : b.getPower());
         telemetry.addData("SHOOTER_B_REVERSED", LimelightAim.SHOOTER_B_REVERSED);
+        telemetry.addData("SHOOTER_INVERT", LimelightAim.SHOOTER_INVERT);
         telemetry.addData("command", power);
         telemetry.update();
     }

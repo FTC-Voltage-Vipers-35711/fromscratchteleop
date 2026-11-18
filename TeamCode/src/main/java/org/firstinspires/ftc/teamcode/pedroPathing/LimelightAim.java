@@ -62,6 +62,7 @@ public class LimelightAim extends OpMode {
     // The flywheel is driven by two motors (turretShooter1 / turretShooter2 in simpleMechanamDrive).
     public static String[] SHOOTER_NAMES = {"turretShooter1", "turretShooter2", "shooter"};
     public static boolean SHOOTER_B_REVERSED = true;       // second motor faces the other way
+    public static boolean SHOOTER_INVERT = false;          // flips BOTH wheels (wrong way -> true)
     public static double SHOOTER_RPM_AT_FULL_POWER = 6000; // measure with the flywheel free
     public static boolean SHOOTER_CONTROL = false;         // true = also spin the flywheel
 
@@ -236,8 +237,9 @@ public class LimelightAim extends OpMode {
 
     /** Both flywheel motors, second one reversed if it is mounted facing the other way. */
     private void setShooterPower(double power) {
-        if (shooterA != null) shooterA.setPower(power);
-        if (shooterB != null) shooterB.setPower(SHOOTER_B_REVERSED ? -power : power);
+        double p = SHOOTER_INVERT ? -power : power;
+        if (shooterA != null) shooterA.setPower(p);
+        if (shooterB != null) shooterB.setPower(SHOOTER_B_REVERSED ? -p : p);
     }
 
     private static double clamp(double v, double lo, double hi) {
