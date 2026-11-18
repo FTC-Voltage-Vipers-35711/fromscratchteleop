@@ -89,7 +89,7 @@ public class LimelightAim extends OpMode {
         try {
             limelight = hardwareMap.get(Limelight3A.class, LIMELIGHT_NAME);
             limelight.pipelineSwitch(PIPELINE);
-            limelight.setPollRateHz(50);          // must be before start()
+            limelight.setPollRateHz(20);          // must be before start()
             limelight.start();
             llState = "ok";
         } catch (Exception e) {
@@ -187,12 +187,11 @@ public class LimelightAim extends OpMode {
         }
 
         // ---- Telemetry ----
-        LLStatus st = limelight != null ? limelight.getStatus() : null;
+        boolean llUp = limelight != null && limelight.isConnected();
+        LLStatus st = null;   // blocking HTTP call: never on the loop thread
         telemetry.addLine("---- LIMELIGHT ----");
         telemetry.addData("state", llState);
-        telemetry.addData("fps", st != null ? st.getFps() : 0);
-        telemetry.addData("temp C", st != null ? st.getTemp() : 0);
-        telemetry.addData("pipeline", st != null ? st.getPipelineIndex() + " " + st.getPipelineType() : "-");
+        telemetry.addData("connected", llUp ? "yes, " + limelight.getTimeSinceLastUpdate() + " ms old" : "no");
         telemetry.addLine("---- TARGET ----");
         telemetry.addData("tag id", tagId);
         telemetry.addData("tx deg", tx);

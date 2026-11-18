@@ -207,7 +207,10 @@ public class Tuning extends SelectableOpMode {
     }
 
     @Override
-    public void onLog(List<String> lines) {}
+    public void onLog(List<String> lines) {
+        // Tuners record their result in `changes` when you press A; without this it was lost.
+        lines.addAll(changes);
+    }
 
     public static void drawOnlyCurrent() {
         try {
@@ -1254,6 +1257,7 @@ class Triangle extends OpMode {
      */
     @Override
     public void loop() {
+        Tuning.rampFollowPower();   // belts slip on a power step
         follower.update();
         draw();
 
@@ -1340,6 +1344,7 @@ class Circle extends OpMode {
      */
     @Override
     public void loop() {
+        Tuning.rampFollowPower();   // belts slip on a power step
         follower.update();
         draw();
 

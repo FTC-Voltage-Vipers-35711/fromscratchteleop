@@ -27,6 +27,11 @@ public final class ShooterCalc {
     public static double TAG_HEIGHT_ABOVE_EXIT_IN = 12;
     /** Flywheel diameter, inches (measure the contact surface). */
     public static double FLYWHEEL_DIAMETER_IN = 4.0;
+    /**
+     * Real drivetrains lose speed to compression and slip. The measured table sits about
+     * 4.4x above the ideal projectile number, so the estimate is scaled by this.
+     */
+    public static double BALLISTIC_SCALE = 4.4;
 
     /**
      * Measured shots from the real robot: { distance_in, flywheel_rpm }.
@@ -66,7 +71,7 @@ public final class ShooterCalc {
     /** Ballistic estimate of the RPM needed at the fixed hood angle. NaN if unreachable. */
     public static double rpmForDistanceBallistic(double distIn) {
         double v = speedForHood(distIn, TAG_HEIGHT_ABOVE_EXIT_IN, HOOD_ANGLE_DEG);
-        return rpmForSurfaceSpeed(v, FLYWHEEL_DIAMETER_IN);
+        return BALLISTIC_SCALE * rpmForSurfaceSpeed(v, FLYWHEEL_DIAMETER_IN);
     }
 
     /** Flywheel surface speed (in/s) to hit `heightIn` at `distIn` with this hood angle. */

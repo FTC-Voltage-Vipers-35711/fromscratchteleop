@@ -60,7 +60,7 @@ public class LimelightTurret extends OpMode {
     /** Wait this long after a nudge before judging the error again (camera latency). */
     public static double SETTLE_MS = 250;
     /** Keep using a hive tag's last angle this long after it leaves the frame. */
-    public static double TAG_MEMORY_MS = 3000;
+    public static double TAG_MEMORY_MS = 250;
     /** Repeated misses push the nudge power up to this multiple. */
     public static double ADAPT_MAX = 2.5;
     public static double ADAPT_STEP = 0.15;
@@ -169,6 +169,12 @@ public class LimelightTurret extends OpMode {
             limelight = null;
         }
 
+        // Turret flags are static; reset them so a previous OpMode cannot change this run.
+        Turret.SERVO_IS_CONTINUOUS = true;
+        Turret.MIRROR_B = false;
+        Turret.INVERT = false;
+        Turret.ONLY = 0;
+
         turret = Turret.find(hardwareMap);
 
         telemetry.addData("limelight", limelight == null ? "NOT in config" : "started");
@@ -185,16 +191,16 @@ public class LimelightTurret extends OpMode {
 
         readTarget();
 
-        LLStatus st = limelight != null ? limelight.getStatus() : null;
-        boolean reachable = st != null;
+        boolean reachable = limelight != null && limelight.isConnected();
         boolean fresh = haveTag && (System.currentTimeMillis() - lastSeenMs) < MAX_STALE_MS;
 
         double aimError = tx - AIM_OFFSET_DEG;
         double turretPower = 0;
 
         if (turret != null && AUTO_SIGN) runSignProbe(fresh);
+        boolean probing = AUTO_SIGN && probeState < 2;   // probe owns the servos; do not fight it
 
-        if (turret != null) {
+        if (turret != null && !probing) {
             if (gamepad1.dpad_left) {
                 turretPower = -MANUAL_POWER;
                 resetPid();
@@ -233,9 +239,8 @@ public class LimelightTurret extends OpMode {
 
         telemetry.addLine("---- CAMERA ----");
         telemetry.addData("limelight", limelight == null ? "NOT in config"
-                : reachable ? "ok " + Math.round(st.getFps()) + " fps, pipe " + st.getPipelineIndex()
+                : reachable ? "ok, " + limelight.getTimeSinceLastUpdate() + " ms old"
                 : "UNREACHABLE (no usb link)");
-        telemetry.addData("temp C", st != null ? st.getTemp() : 0);
         telemetry.addLine("---- TARGET ----");
         telemetry.addData("tag id", haveTag ? tagId : -1);
         telemetry.addData("tags in view", tagList);

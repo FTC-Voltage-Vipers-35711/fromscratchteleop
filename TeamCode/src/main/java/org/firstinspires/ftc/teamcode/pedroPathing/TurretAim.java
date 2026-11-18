@@ -18,7 +18,7 @@ public final class TurretAim {
 
     // ---- Adaptive gain ----
     /** Nudge multiplier ceiling: repeated misses push it up toward this. */
-    public static double ADAPT_MAX = 2.5;
+    public static double ADAPT_MAX = 1.8;
     public static double ADAPT_STEP = 0.15;
     /** Multiplier decay per successful nudge (never below 1). */
     public static double ADAPT_DECAY = 0.85;
@@ -47,6 +47,8 @@ public final class TurretAim {
     private boolean nudging;
     private long nudgeStartMs, settleStartMs;
     private double nudgeDir, errAtNudgeStart;
+    private double nudgeDurationMs = NUDGE_MS;
+    private boolean decayedThisSettle;
 
     private double angleDeg;
     private long lastAngleNano;
@@ -79,7 +81,8 @@ public final class TurretAim {
      * @return servo power, already compensated for direction and travel limits
      */
     public double update(double errDeg, boolean targetFresh, long nowMs) {
-        if (probeState < 2) return probe(errDeg, targetFresh, nowMs);
+        // Probe power must pass the travel guard too, or the first nudge is unbounded.
+        if (probeState < 2) return limit(probe(errDeg, targetFresh, nowMs));
         if (!targetFresh) return 0;
         return limit(boxStep(errDeg, nowMs));
     }
@@ -122,10 +125,11 @@ public final class TurretAim {
     }
 
     private double boxStep(double errDeg, long nowMs) {
+        // On target: reward the adaptive gain once per settle, then sit still.
         if (Math.abs(errDeg) <= BOX_DEG) {
-            if (nudging) {
-                // Finshed a nudge and we are on target: reward the adaptive gain.
+            if (!decayedThisSettle) {
                 adapt = Math.max(1.0, adapt * ADAPT_DECAY);
+                decayedThisSettle = true;
             }
             nudging = false;
             settleStartMs = nowMs;
@@ -143,10 +147,15 @@ public final class TurretAim {
             }
             errAtNudgeStart = errDeg;
             nudging = true;
+            decayedThisSettle = false;
             nudgeStartMs = nowMs;
             nudgeDir = aimSign * Math.signum(errDeg);
+            // Size the pulse to the distance we actually need to travel, not a fixed 150 ms.
+            double wantDeg = Math.min(Math.abs(errDeg), BOX_DEG * 1.5);
+            double degPerMs = Math.max(1e-3, DEG_PER_SEC * NUDGE_POWER * adapt / 1000.0);
+            nudgeDurationMs = clamp(wantDeg / degPerMs, 40, 400);
         }
-        if (nowMs - nudgeStartMs < NUDGE_MS) return nudgeDir * NUDGE_POWER * adapt;
+        if (nowMs - nudgeStartMs < nudgeDurationMs) return nudgeDir * NUDGE_POWER * adapt;
         nudging = false;
         settleStartMs = nowMs;
         return 0;

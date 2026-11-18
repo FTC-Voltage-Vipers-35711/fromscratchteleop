@@ -67,6 +67,9 @@ public class CompetitionTeleOp extends OpMode {
     public static double HEADING_MAX_POWER = 0.55;
     public static double HEADING_DEADBAND_RAD = Math.toRadians(0.5);
     public static double HEADING_RATE_DEADBAND = 0.10;
+    /** Integral term: needed because belt stiction swallows small P outputs. */
+    public static double HEADING_KI = 0.25;
+    public static double HEADING_INTEGRAL_MAX = 4.0;
     public static double TURN_HOLD_RAMP_PER_SECOND = 6.0;   // heading-hold output only
     public static double LINE_KP = 0.04;
     public static double LINE_MAX_POWER = 0.25;
@@ -97,13 +100,17 @@ public class CompetitionTeleOp extends OpMode {
     }
     public static ShootMode SHOOT_MODE = ShootMode.RANGE_BALLISTIC;
 
-    /** Hive tags used for the distance, same pair as the turret aim. */
+    /** Hive tags used for the distance and the aim midpoint. */
     public static int[] BLUE_HIVE_TAGS = {39, 40};
+    public static int[] RED_HIVE_TAGS = {};        // fill in when the red hive ids are known
+    public enum Alliance { BLUE, RED }
+    public static Alliance ALLIANCE = Alliance.BLUE;
     public static int[] HIVE_TAGS = BLUE_HIVE_TAGS;
     /** Aim at the midpoint of the two hive tags instead of one of them. */
     public static boolean AIM_HIVE_MIDPOINT = true;
     /** Keep a hive tag's last angle this long when it leaves the frame. */
-    public static double TAG_MEMORY_MS = 3000;
+    /** Short on purpose: a 3 s old angle is useless on a turning robot. */
+    public static double TAG_MEMORY_MS = 250;
 
     /** goBILDA 5202 13.7:1: 28 CPR x 13.7. Change if the shooter gearing differs. */
     public static double SHOOTER_TICKS_PER_REV = 383.6;
@@ -158,6 +165,8 @@ public class CompetitionTeleOp extends OpMode {
     private double targetHeading, prevHeading, headingRate;
     private long prevNanos;
     private double slewForward, slewStrafe, slewTurn;
+    private double headingIntegral;
+    private double lastShooterTargetRpm;
     private boolean lockActive;
     private double lockX, lockY;
 
@@ -183,14 +192,21 @@ public class CompetitionTeleOp extends OpMode {
 
     @Override
     public void init() {
+        HIVE_TAGS = ALLIANCE == Alliance.RED ? RED_HIVE_TAGS : BLUE_HIVE_TAGS;
         try {
             limelight = hardwareMap.get(Limelight3A.class, LIMELIGHT_NAME);
             limelight.pipelineSwitch(PIPELINE);
-            limelight.setPollRateHz(50);
+            limelight.setPollRateHz(20);   // below the ~35 fps camera or getLatestResult() stalls
             limelight.start();
         } catch (Exception e) {
             limelight = null;
         }
+
+        // Turret flags are static, so a test OpMode can leave them flipped. Reset every run.
+        Turret.SERVO_IS_CONTINUOUS = true;
+        Turret.MIRROR_B = false;
+        Turret.INVERT = false;
+        Turret.ONLY = 0;
 
         turret = Turret.find(hardwareMap);
 
@@ -205,6 +221,7 @@ public class CompetitionTeleOp extends OpMode {
                     DcMotor m = hardwareMap.get(DcMotor.class, name);
                     if (m != null) {
                         m.setMode(DcMotor.RunMode.RUN_USING_ENCODER);
+                        m.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.BRAKE);
                         shooterA = m;
                     }
                 } catch (Exception ignored) { }
@@ -213,6 +230,7 @@ public class CompetitionTeleOp extends OpMode {
                     DcMotor m = hardwareMap.get(DcMotor.class, name);
                     if (m != null) {
                         m.setMode(DcMotor.RunMode.RUN_USING_ENCODER);
+                        m.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.BRAKE);
                         shooterB = m;
                     }
                 } catch (Exception ignored) { }
@@ -252,7 +270,7 @@ public class CompetitionTeleOp extends OpMode {
                 || gamepad1.left_trigger > TRIGGER_DEADBAND || gamepad2.left_trigger > TRIGGER_DEADBAND
                 || gamepad1.right_bumper || gamepad2.right_bumper || gamepad1.left_bumper || gamepad2.left_bumper
                 || gamepad1.dpad_left || gamepad2.dpad_left || gamepad1.dpad_right || gamepad2.dpad_right;
-        if (mechInput) lastMechInputMs = System.currentTimeMillis();
+        if (mechInput || lastShooterTargetRpm > 0) lastMechInputMs = System.currentTimeMillis();
         if (mode == Mode.SHOOT_ONLY && System.currentTimeMillis() - lastMechInputMs > SHOOT_ONLY_TIMEOUT_S * 1000) {
             mode = Mode.NORMAL;
         }
@@ -273,6 +291,7 @@ public class CompetitionTeleOp extends OpMode {
             ShooterCalc.DIST_K = Math.max(0, ShooterCalc.DIST_K - DIST_K_STEP);
         }
         if (gamepad2.yWasPressed()) AUTO_SHOOT = !AUTO_SHOOT;
+        if (gamepad1.leftStickButtonWasPressed() || gamepad2.leftStickButtonWasPressed()) aim.zeroAngle();
 
         // ---- Speed paddles (drivetrain only) ----
         if (paddleRightPressed()) speedIndex = (speedIndex + 1) % SPEED_LEVELS.length;
@@ -288,6 +307,10 @@ public class CompetitionTeleOp extends OpMode {
         double strafe = driveAllowed ? deadband(pick(-gamepad1.left_stick_x, -gamepad2.left_stick_x)) * speedScale : 0;
         double turnStick = driveAllowed ? deadband(pick(-gamepad1.right_stick_x, -gamepad2.right_stick_x)) * speedScale : 0;
 
+        // Rate is updated every loop: leaving it stale made the D term kick on release.
+        double rawRateAll = wrapPi(heading - prevHeading) / Math.max(dt, 1e-3);
+        headingRate = 0.3 * headingRate + 0.7 * rawRateAll;
+
         boolean turning = Math.abs(turnStick) > 0;
         double turnCmd;
         double headingError = 0;
@@ -295,12 +318,13 @@ public class CompetitionTeleOp extends OpMode {
             targetHeading = heading;
             turnCmd = turnStick;
         } else {
-            double rawRate = wrapPi(heading - prevHeading) / Math.max(dt, 1e-3);
-            headingRate = 0.3 * headingRate + 0.7 * rawRate;
             headingError = wrapPi(targetHeading - heading);
             boolean settled = Math.abs(headingError) < HEADING_DEADBAND_RAD
                     && Math.abs(headingRate) < HEADING_RATE_DEADBAND;
-            turnCmd = settled ? 0 : clamp(HEADING_KP * headingError - HEADING_KD * headingRate,
+            if (settled) headingIntegral = 0;
+            else headingIntegral = clamp(headingIntegral + headingError * dt, -HEADING_INTEGRAL_MAX, HEADING_INTEGRAL_MAX);
+            turnCmd = settled ? 0 : clamp(HEADING_KP * headingError + HEADING_KI * headingIntegral
+                            - HEADING_KD * headingRate,
                     -HEADING_MAX_POWER, HEADING_MAX_POWER);
         }
         prevHeading = heading;
@@ -381,7 +405,7 @@ public class CompetitionTeleOp extends OpMode {
         if (mechAllowed) {
             if (gamepad1.right_bumper || gamepad2.right_bumper) {
                 shooterPower = SHOOTER_REVERSE_POWER;
-            } else if (AUTO_SHOOT && rangeReady
+            } else if (AUTO_SHOOT && haveTag && freshTag() && rangeReady
                     && range >= SHOOT_RANGE_MIN_IN && range <= SHOOT_RANGE_MAX_IN
                     && Math.abs(tx - AIM_OFFSET_DEG) <= TurretAim.BOX_DEG + AUTO_SHOOT_AIM_MARGIN) {
                 // Hands-off shot: aimed at the hive, range known, so spin it.
@@ -394,6 +418,7 @@ public class CompetitionTeleOp extends OpMode {
                 }
             }
         }
+        lastShooterTargetRpm = targetRpm;
         setShooterSpeed(shooterPower, targetRpm);
 
         // ---- Intake ----
@@ -428,12 +453,11 @@ public class CompetitionTeleOp extends OpMode {
         telemetry.addData("turret angle est", aim.getAngleDeg());
         telemetry.addData("intake power", intakePower);
         telemetry.addData("drivetrain", follower == null ? "MISSING" : "ok");
-        // "ok" at init only means the config entry exists. This is the real reachability state.
-        com.qualcomm.hardware.limelightvision.LLStatus llSt = limelight != null ? limelight.getStatus() : null;
-        String llHealth = limelight == null ? "not in config"
-                : llSt == null ? "UNREACHABLE (no usb/net link)"
-                : "ok " + Math.round(llSt.getFps()) + " fps, pipe " + llSt.getPipelineIndex();
-        telemetry.addData("limelight", llHealth);
+        // isConnected() is a local timestamp check; getStatus() is a blocking HTTP GET.
+        boolean llUp = limelight != null && limelight.isConnected();
+        telemetry.addData("limelight", limelight == null ? "not in config"
+                : llUp ? "ok, " + limelight.getTimeSinceLastUpdate() + " ms old"
+                : "UNREACHABLE (no usb/net link)");
         telemetry.addData("sticks f/s/t", String.format("%.2f / %.2f / %.2f", forward, strafe, turnStick));
         telemetry.addData("ramped f/s/t", String.format("%.2f / %.2f / %.2f", slewForward, slewStrafe, slewTurn));
         telemetry.addData("ramp s / max power", RAMP_SECONDS + " / " + MAX_DRIVE_POWER);
@@ -446,7 +470,7 @@ public class CompetitionTeleOp extends OpMode {
                     "mode=%s drive=%s follower=%s speed=%.2f sticks=%.2f/%.2f/%.2f slew=%.2f/%.2f/%.2f tag=%d tx=%.1f range=%.1f shooter=%.2f ll=%s",
                     mode, driveAllowed, follower != null, speedScale, forward, strafe, turnStick,
                     slewForward, slewStrafe, slewTurn, haveTag ? tagId : -1, tx, range, shooterPower,
-                    limelight == null ? "noconfig" : (limelight.getStatus() == null ? "unreachable" : "ok")));
+                    limelight == null ? "noconfig" : (limelight.isConnected() ? "ok" : "unreachable")));
         }
     }
 
@@ -468,11 +492,17 @@ public class CompetitionTeleOp extends OpMode {
             return;
         }
         LLResult result = limelight.getLatestResult();
-        if (result == null || !result.isValid()) return;
+        if (result == null || !result.isValid()) {
+            // No frame: drop the target so auto-shoot and aim cannot act on stale numbers.
+            haveTag = false;
+            hiveTa = 0;
+            return;
+        }
         lastFrameMs = System.currentTimeMillis();
         List<LLResultTypes.FiducialResult> tags = result.getFiducialResults();
         if (tags == null || tags.isEmpty()) {
             haveTag = false;
+            hiveTa = 0;
             return;
         }
         LLResultTypes.FiducialResult best = null;
@@ -504,7 +534,7 @@ public class CompetitionTeleOp extends OpMode {
                 ty = 0;
                 ta = hiveTa;
                 tagId = -n;                     // negative = midpoint of n hive tags
-                lastSeenMs = nowMs;
+                lastSeenMs = nowMs;             // a real frame arrived this loop
                 haveTag = true;
                 return;
             }
@@ -544,7 +574,7 @@ public class CompetitionTeleOp extends OpMode {
     }
 
     private void setShooterSpeed(double power, double rpm) {
-        double key = rpm > 0 ? 10000 + rpm : power;
+        double key = rpm > 0 ? 10000 + Math.round(rpm / 10.0) * 10 : power;
         if (key == lastShooterPower) return;
         lastShooterPower = key;
 
@@ -562,7 +592,13 @@ public class CompetitionTeleOp extends OpMode {
             }
             return;
         }
-        if (shooterA != null) shooterA.setPower(p);
+        if (shooterA != null) {
+            if (power == 0 && shooterA instanceof DcMotorEx) {
+                ((DcMotorEx) shooterA).setVelocity(0);   // BRAKE holds the wheel, FLOAT coasts
+            } else {
+                shooterA.setPower(p);
+            }
+        }
         if (shooterB != null) shooterB.setPower(LimelightAim.SHOOTER_B_REVERSED ? -p : p);
     }
 

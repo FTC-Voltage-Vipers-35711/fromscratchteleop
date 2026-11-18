@@ -97,10 +97,10 @@ public class PidDriveTeleOp extends OpMode {
     public void loop() {
         follower.update();
 
-        if (gamepad1.a) {
+        if (gamepad1.aWasPressed()) {
             follower.setPose(new Pose(0, 0, 0));
             targetHeading = 0;
-            prevHeading = 0;
+            prevHeading = follower.getPose().getHeading();   // stale 0 spiked the D term
             lock = Lock.NONE;
         }
 
