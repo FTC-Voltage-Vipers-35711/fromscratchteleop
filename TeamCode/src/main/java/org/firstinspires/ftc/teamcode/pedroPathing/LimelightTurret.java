@@ -32,7 +32,11 @@ public class LimelightTurret extends OpMode {
 
     public static String LIMELIGHT_NAME = "limelight";
     public static int PIPELINE = 1;                 // pipe_fiducial
-    public static int TARGET_TAG_ID = 0;            // 0 = biggest tag wins
+    /** The two tags on the hive. Aim between them so the turret sits on the goal centre. */
+    public static int[] HIVE_TAGS = {39, 40};
+    /** true = use the midpoint of the hive tags; false = single tag (TARGET_TAG_ID or biggest). */
+    public static boolean AIM_BETWEEN_HIVE_TAGS = true;
+    public static int TARGET_TAG_ID = 0;            // used only when AIM_BETWEEN_HIVE_TAGS = false
     public static double MAX_STALE_MS = 150;
 
     /** Camera-to-barrel angle: aim until tx equals this. 0 = camera parallel to the barrel. */
@@ -149,6 +153,7 @@ public class LimelightTurret extends OpMode {
         telemetry.addData("settled", settled);
         telemetry.addData("power", turretPower);
         telemetry.addData("locked tag", lockedTagId);
+        telemetry.addData("hive tags", AIM_BETWEEN_HIVE_TAGS ? java.util.Arrays.toString(HIVE_TAGS) : "single");
         telemetry.addData("turret", turret == null ? "NOT FOUND" : turret.describe());
         telemetry.addData("servo A / B", turret == null ? "-"
                 : String.format("%.3f / %.3f", turret.reported(), turret.reportedB()));
@@ -223,17 +228,38 @@ public class LimelightTurret extends OpMode {
         LLResultTypes.FiducialResult best = null;
         LLResultTypes.FiducialResult locked = null;
         LLResultTypes.FiducialResult biggest = null;
+        int hiveSeen = 0;
+        double hiveTxSum = 0, hiveTySum = 0, hiveTaMax = 0;
+
         for (LLResultTypes.FiducialResult t : tags) {
             if (ids.length() > 0) ids.append(',');
             ids.append(t.getFiducialId());
+
+            if (isHiveTag(t.getFiducialId())) {
+                hiveSeen++;
+                hiveTxSum += t.getTargetXDegrees();
+                hiveTySum += t.getTargetYDegrees();
+                hiveTaMax = Math.max(hiveTaMax, t.getTargetArea());
+            }
+
             if (TARGET_TAG_ID != 0 && t.getFiducialId() != TARGET_TAG_ID) continue;
             if (biggest == null || t.getTargetArea() > biggest.getTargetArea()) biggest = t;
             if (t.getFiducialId() == lockedTagId) locked = t;
         }
         tagList = ids.toString();
 
-        // Stick with the tag we already aim at while it is still visible; only take a new one
-        // when it disappears. Otherwise near-equal areas swap the target every frame.
+        if (AIM_BETWEEN_HIVE_TAGS && hiveSeen > 0) {
+            // Midpoint of the hive tags: one or both visible, always the goal centre.
+            tx = hiveTxSum / hiveSeen;
+            ty = hiveTySum / hiveSeen;
+            ta = hiveTaMax;
+            tagId = hiveSeen == 1 ? firstHiveTagSeen(tags) : -hiveSeen;   // negative = midpoint marker
+            lastSeenMs = System.currentTimeMillis();
+            haveTag = true;
+            return;
+        }
+
+        // Single-tag mode: stick with the tag we already aim at while it is visible.
         best = locked != null ? locked : biggest;
         if (best != null && best.getFiducialId() != lockedTagId) {
             lockedTagId = best.getFiducialId();
@@ -248,6 +274,17 @@ public class LimelightTurret extends OpMode {
         tagId = best.getFiducialId();
         lastSeenMs = System.currentTimeMillis();
         haveTag = true;
+    }
+
+    private boolean isHiveTag(int id) {
+        if (HIVE_TAGS == null) return false;
+        for (int t : HIVE_TAGS) if (t == id) return true;
+        return false;
+    }
+
+    private int firstHiveTagSeen(List<LLResultTypes.FiducialResult> tags) {
+        for (LLResultTypes.FiducialResult t : tags) if (isHiveTag(t.getFiducialId())) return t.getFiducialId();
+        return -1;
     }
 
     private static double clamp(double v, double lo, double hi) {
