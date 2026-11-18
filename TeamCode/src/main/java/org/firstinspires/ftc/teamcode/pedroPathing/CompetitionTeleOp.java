@@ -51,13 +51,22 @@ public class CompetitionTeleOp extends OpMode {
 
     // ---- Drive (same feel as PID Drive TeleOp) ----
     public static double STICK_DEADBAND = 0.06;
-    public static double RAMP_PER_SECOND = 1.0;
+
+    /**
+     * Belt-safe ramp: 0 -> full power takes this long. The tuning OpModes use the same idea
+     * (Tuning.RAMP_SECONDS). 1 s was still slipping on strafe and turn, so this is slower.
+     * Raise it if belts still slip, lower it if the robot feels lazy.
+     */
+    public static double RAMP_SECONDS = 2.0;
+
+    /** Hard ceiling on drivetrain power, on top of the paddle level. Belts slip near 100%. */
+    public static double MAX_DRIVE_POWER = 0.90;
     public static double HEADING_KP = 0.8;
     public static double HEADING_KD = 0.15;
     public static double HEADING_MAX_POWER = 0.55;
     public static double HEADING_DEADBAND_RAD = Math.toRadians(0.5);
     public static double HEADING_RATE_DEADBAND = 0.10;
-    public static double TURN_HOLD_RAMP_PER_SECOND = 6.0;
+    public static double TURN_HOLD_RAMP_PER_SECOND = 6.0;   // heading-hold output only
     public static double LINE_KP = 0.04;
     public static double LINE_MAX_POWER = 0.25;
     public static double LINE_RELOCK_INCHES = 10;
@@ -258,11 +267,14 @@ public class CompetitionTeleOp extends OpMode {
             lockActive = false;
         }
 
-        double driveStep = RAMP_PER_SECOND * dt;
-        double turnStep = (turning ? RAMP_PER_SECOND : TURN_HOLD_RAMP_PER_SECOND) * dt;
-        slewForward = slew(slewForward, clamp(forwardCmd, -1, 1), driveStep);
-        slewStrafe = slew(slewStrafe, clamp(strafeCmd, -1, 1), driveStep);
-        slewTurn = slew(slewTurn, clamp(turnCmd, -1, 1), turnStep);
+        // Ramp every axis: belts slip on any power step, including release and strafe.
+        double rampPerSecond = 1.0 / Math.max(0.1, RAMP_SECONDS);
+        double driveStep = rampPerSecond * dt;
+        double turnStep = (turning ? rampPerSecond : TURN_HOLD_RAMP_PER_SECOND) * dt;
+        double cap = Math.min(1.0, MAX_DRIVE_POWER);
+        slewForward = slew(slewForward, clamp(forwardCmd, -cap, cap), driveStep);
+        slewStrafe = slew(slewStrafe, clamp(strafeCmd, -cap, cap), driveStep);
+        slewTurn = slew(slewTurn, clamp(turnCmd, -cap, cap), turnStep);
 
         if (follower != null) follower.setTeleOpDrive(slewForward, slewStrafe, slewTurn, true);
 
@@ -321,6 +333,8 @@ public class CompetitionTeleOp extends OpMode {
         telemetry.addData("intake power", intakePower);
         telemetry.addData("drivetrain", follower == null ? "MISSING" : "ok");
         telemetry.addData("sticks f/s/t", String.format("%.2f / %.2f / %.2f", forward, strafe, turnStick));
+        telemetry.addData("ramped f/s/t", String.format("%.2f / %.2f / %.2f", slewForward, slewStrafe, slewTurn));
+        telemetry.addData("ramp s / max power", RAMP_SECONDS + " / " + MAX_DRIVE_POWER);
         telemetry.update();
 
         long nowMs = System.currentTimeMillis();
