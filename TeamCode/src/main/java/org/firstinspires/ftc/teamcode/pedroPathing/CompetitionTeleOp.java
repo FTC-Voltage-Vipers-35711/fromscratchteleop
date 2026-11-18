@@ -86,6 +86,12 @@ public class CompetitionTeleOp extends OpMode {
     public static double INTAKE_REVERSE_POWER = -1.0;
     public static double TRIGGER_DEADBAND = 0.15;
 
+    /**
+     * false = flywheel power follows how hard the trigger is pulled (driver-controlled, for
+     * testing). true = flywheel uses the Limelight range -> ShooterCalc RPM table.
+     */
+    public static boolean SHOOT_FROM_LIMELIGHT = false;
+
     public static double SHOOTER_REVERSE_POWER = -0.5;
     public static double SHOOT_FALLBACK_POWER = 0.6;   // used when no range is available
     public static double SHOOTER_RPM_AT_FULL_POWER = 6000;
@@ -308,10 +314,15 @@ public class CompetitionTeleOp extends OpMode {
         if (mechAllowed) {
             if (gamepad1.right_bumper || gamepad2.right_bumper) {
                 shooterPower = SHOOTER_REVERSE_POWER;
-            } else if (gamepad1.right_trigger > TRIGGER_DEADBAND || gamepad2.right_trigger > TRIGGER_DEADBAND) {
-                shooterPower = Double.isNaN(wantedRpm)
-                        ? SHOOT_FALLBACK_POWER
-                        : clamp(wantedRpm / SHOOTER_RPM_AT_FULL_POWER, 0, 1);
+            } else {
+                double trigger = Math.max(gamepad1.right_trigger, gamepad2.right_trigger);
+                if (trigger > TRIGGER_DEADBAND) {
+                    if (SHOOT_FROM_LIMELIGHT && !Double.isNaN(wantedRpm)) {
+                        shooterPower = clamp(wantedRpm / SHOOTER_RPM_AT_FULL_POWER, 0, 1);
+                    } else {
+                        shooterPower = trigger;      // 0..1 straight from the trigger
+                    }
+                }
             }
         }
         setShooterPower(shooterPower);
@@ -337,6 +348,7 @@ public class CompetitionTeleOp extends OpMode {
         telemetry.addData("tx deg", tx);
         telemetry.addData("range in", range);
         telemetry.addData("wanted rpm", wantedRpm);
+        telemetry.addData("shoot source", SHOOT_FROM_LIMELIGHT ? "limelight rpm" : "trigger");
         telemetry.addData("shooter power", shooterPower);
         telemetry.addData("turret power", turretPower);
         telemetry.addData("intake power", intakePower);
