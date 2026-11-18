@@ -106,11 +106,16 @@ public class CompetitionTeleOp extends OpMode {
     // Mechanism state (only write when it changes)
     private double lastTurretPower = Double.NaN, lastShooterPower = Double.NaN, lastIntakePower = Double.NaN;
 
+    /** SHOOT_ONLY is a driver convenience, not a trap: drop back to NORMAL if idle this long. */
+    public static double SHOOT_ONLY_TIMEOUT_S = 5.0;
+    private long lastMechInputMs;
+
     // Last seen tag
     private boolean haveTag;
     private int tagId = -1;
     private double tx, ty, ta;
     private long lastSeenMs;
+    private long lastLogMs;
 
     @Override
     public void init() {
@@ -179,6 +184,15 @@ public class CompetitionTeleOp extends OpMode {
 
         if (follower != null) follower.update();
 
+        boolean mechInput = gamepad1.right_trigger > TRIGGER_DEADBAND || gamepad2.right_trigger > TRIGGER_DEADBAND
+                || gamepad1.left_trigger > TRIGGER_DEADBAND || gamepad2.left_trigger > TRIGGER_DEADBAND
+                || gamepad1.right_bumper || gamepad2.right_bumper || gamepad1.left_bumper || gamepad2.left_bumper
+                || gamepad1.dpad_left || gamepad2.dpad_left || gamepad1.dpad_right || gamepad2.dpad_right;
+        if (mechInput) lastMechInputMs = System.currentTimeMillis();
+        if (mode == Mode.SHOOT_ONLY && System.currentTimeMillis() - lastMechInputMs > SHOOT_ONLY_TIMEOUT_S * 1000) {
+            mode = Mode.NORMAL;
+        }
+
         // ---- Modes ----
         if (gamepad1.yWasPressed() || gamepad2.aWasPressed()) {
             mode = mode == Mode.MOVE_ONLY ? Mode.NORMAL : Mode.MOVE_ONLY;
@@ -197,9 +211,9 @@ public class CompetitionTeleOp extends OpMode {
         double heading = follower != null ? follower.getPose().getHeading() : 0;
 
         // ---- Drive ----
-        double forward = driveAllowed ? deadband(-gamepad1.left_stick_y) * speedScale : 0;
-        double strafe = driveAllowed ? deadband(-gamepad1.left_stick_x) * speedScale : 0;
-        double turnStick = driveAllowed ? deadband(-gamepad1.right_stick_x) * speedScale : 0;
+        double forward = driveAllowed ? deadband(pick(-gamepad1.left_stick_y, -gamepad2.left_stick_y)) * speedScale : 0;
+        double strafe = driveAllowed ? deadband(pick(-gamepad1.left_stick_x, -gamepad2.left_stick_x)) * speedScale : 0;
+        double turnStick = driveAllowed ? deadband(pick(-gamepad1.right_stick_x, -gamepad2.right_stick_x)) * speedScale : 0;
 
         boolean turning = Math.abs(turnStick) > 0;
         double turnCmd;
@@ -305,7 +319,18 @@ public class CompetitionTeleOp extends OpMode {
         telemetry.addData("shooter power", shooterPower);
         telemetry.addData("turret power", turretPower);
         telemetry.addData("intake power", intakePower);
+        telemetry.addData("drivetrain", follower == null ? "MISSING" : "ok");
+        telemetry.addData("sticks f/s/t", String.format("%.2f / %.2f / %.2f", forward, strafe, turnStick));
         telemetry.update();
+
+        long nowMs = System.currentTimeMillis();
+        if (nowMs - lastLogMs > 1000) {
+            lastLogMs = nowMs;
+            android.util.Log.i("TELEOP_TELEM", String.format(
+                    "mode=%s drive=%s follower=%s speed=%.2f sticks=%.2f/%.2f/%.2f slew=%.2f/%.2f/%.2f tag=%d tx=%.1f range=%.1f shooter=%.2f",
+                    mode, driveAllowed, follower != null, speedScale, forward, strafe, turnStick,
+                    slewForward, slewStrafe, slewTurn, haveTag ? tagId : -1, tx, range, shooterPower));
+        }
     }
 
     // ---- helpers ----
@@ -368,6 +393,11 @@ public class CompetitionTeleOp extends OpMode {
         if (intake == null || power == lastIntakePower) return;
         lastIntakePower = power;
         intake.setPower(power);
+    }
+
+    /** The stronger of two analog axes, so either gamepad can drive without fighting the other. */
+    private static double pick(double a, double b) {
+        return Math.abs(a) >= Math.abs(b) ? a : b;
     }
 
     private static double deadband(double v) {
