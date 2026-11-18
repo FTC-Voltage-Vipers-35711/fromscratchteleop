@@ -38,9 +38,22 @@ public class LimelightTurret extends OpMode {
     /** Camera-to-barrel angle: aim until tx equals this. 0 = camera parallel to the barrel. */
     public static double AIM_OFFSET_DEG = 0;
 
-    public static double AIM_POWER_PER_DEG = 0.02;   // servo power per degree of error
-    public static double AIM_MAX_POWER = 0.35;
-    public static double AIM_TOLERANCE_DEG = 0.8;    // deadband
+    // ---- Aim PID (camera is on the turret, so this is a moving-target loop) ----
+    public static double KP = 0.020;
+    public static double KI = 0.0008;
+    public static double KD = 0.0045;
+    public static double AIM_MAX_POWER = 0.30;
+    /** Continuous servos stall below this, so any non-zero command gets at least this much. */
+    public static double AIM_MIN_POWER = 0.04;
+    /** Stop inside DEADBAND, do not resume until outside RESUME (stops the hunting). */
+    public static double AIM_DEADBAND_DEG = 1.2;
+    public static double AIM_RESUME_DEG = 2.5;
+    /** Output smoothing: max change of servo power per second. */
+    public static double POWER_SLEW_PER_SEC = 1.5;
+    /** Derivative low-pass weight on the previous value (0.7 = smooth, 0 = raw). */
+    public static double DERIV_FILTER = 0.7;
+    /** Keep driving on the last good frame this long instead of dropping to zero. */
+    public static double STALE_HOLD_MS = 250;
     public static double MANUAL_POWER = 0.18;
 
     private Limelight3A limelight;
@@ -49,6 +62,15 @@ public class LimelightTurret extends OpMode {
     private boolean autoAim = true;
     private double lastTurretPower = Double.NaN;
     private long lastLogMs;
+
+    // PID state
+    private double lastErr, deriv, integral, cmdPower;
+    private long lastPidNano;
+    private boolean settled;
+
+    /** Tag we are locked onto, so tiny area differences cannot steal the target. */
+    private int lockedTagId = -1;
+    private long lockedSeenMs;
 
     // last target
     private boolean haveTag;
@@ -93,10 +115,14 @@ public class LimelightTurret extends OpMode {
         if (turret != null) {
             if (gamepad1.dpad_left) {
                 turretPower = -MANUAL_POWER;
+                resetPid();
             } else if (gamepad1.dpad_right) {
                 turretPower = MANUAL_POWER;
-            } else if (autoAim && fresh && Math.abs(aimError) > AIM_TOLERANCE_DEG) {
-                turretPower = clamp(AIM_POWER_PER_DEG * aimError, -AIM_MAX_POWER, AIM_MAX_POWER);
+                resetPid();
+            } else if (autoAim && haveTag && (System.currentTimeMillis() - lastSeenMs) < STALE_HOLD_MS) {
+                turretPower = pidStep(aimError);
+            } else {
+                resetPid();
             }
             if (turretPower != lastTurretPower) {
                 lastTurretPower = turretPower;
@@ -119,7 +145,10 @@ public class LimelightTurret extends OpMode {
         telemetry.addLine("---- TURRET ----");
         telemetry.addData("auto aim", autoAim);
         telemetry.addData("aim error deg", aimError);
+        telemetry.addData("d(err)/dt", deriv);
+        telemetry.addData("settled", settled);
         telemetry.addData("power", turretPower);
+        telemetry.addData("locked tag", lockedTagId);
         telemetry.addData("turret", turret == null ? "NOT FOUND" : turret.describe());
         telemetry.addData("servo A / B", turret == null ? "-"
                 : String.format("%.3f / %.3f", turret.reported(), turret.reportedB()));
@@ -130,10 +159,52 @@ public class LimelightTurret extends OpMode {
         if (now - lastLogMs > 1000) {
             lastLogMs = now;
             Log.i("LLTURRET_TELEM", String.format(
-                    "ll=%s tag=%d tags=%s tx=%.1f err=%.1f ta=%.3f power=%.2f fresh=%s aim=%s invert=%s",
+                    "ll=%s tag=%d tags=%s tx=%.1f err=%.1f d=%.1f ta=%.3f power=%.2f settled=%s fresh=%s aim=%s invert=%s",
                     limelight == null ? "noconfig" : reachable ? "ok" : "unreachable",
-                    haveTag ? tagId : -1, tagList, tx, aimError, ta, turretPower, fresh, autoAim, Turret.INVERT));
+                    haveTag ? tagId : -1, tagList, tx, aimError, deriv, ta, turretPower, settled, fresh, autoAim, Turret.INVERT));
         }
+    }
+
+    /** PD with filtered derivative, integral clamp, deadband hysteresis and output slew. */
+    private double pidStep(double err) {
+        long now = System.nanoTime();
+        double dt = lastPidNano == 0 ? 0.02 : clamp((now - lastPidNano) / 1e9, 1e-3, 0.2);
+        lastPidNano = now;
+
+        double rawDeriv = (err - lastErr) / dt;
+        deriv = DERIV_FILTER * deriv + (1 - DERIV_FILTER) * rawDeriv;
+        lastErr = err;
+
+        // Deadband with hysteresis: settle once, then stay settled until the error grows.
+        if (Math.abs(err) < AIM_DEADBAND_DEG) settled = true;
+        else if (Math.abs(err) > AIM_RESUME_DEG) settled = false;
+
+        double out;
+        if (settled) {
+            integral = 0;
+            out = 0;
+        } else {
+            integral = clamp(integral + err * dt, -200, 200);
+            out = KP * err + KI * integral - KD * deriv;
+            out = clamp(out, -AIM_MAX_POWER, AIM_MAX_POWER);
+            // A continuous servo will not move below its stall power; snap to the minimum.
+            if (Math.abs(out) > 1e-4 && Math.abs(out) < AIM_MIN_POWER) {
+                out = Math.copySign(AIM_MIN_POWER, out);
+            }
+        }
+
+        double maxStep = POWER_SLEW_PER_SEC * dt;
+        cmdPower += clamp(out - cmdPower, -maxStep, maxStep);
+        return cmdPower;
+    }
+
+    private void resetPid() {
+        lastPidNano = 0;
+        deriv = 0;
+        integral = 0;
+        lastErr = 0;
+        cmdPower = 0;
+        settled = false;
     }
 
     /** Picks the target tag and refreshes tx/ty/ta plus the list of visible ids. */
@@ -150,13 +221,25 @@ public class LimelightTurret extends OpMode {
 
         StringBuilder ids = new StringBuilder();
         LLResultTypes.FiducialResult best = null;
+        LLResultTypes.FiducialResult locked = null;
+        LLResultTypes.FiducialResult biggest = null;
         for (LLResultTypes.FiducialResult t : tags) {
             if (ids.length() > 0) ids.append(',');
             ids.append(t.getFiducialId());
             if (TARGET_TAG_ID != 0 && t.getFiducialId() != TARGET_TAG_ID) continue;
-            if (best == null || t.getTargetArea() > best.getTargetArea()) best = t;
+            if (biggest == null || t.getTargetArea() > biggest.getTargetArea()) biggest = t;
+            if (t.getFiducialId() == lockedTagId) locked = t;
         }
         tagList = ids.toString();
+
+        // Stick with the tag we already aim at while it is still visible; only take a new one
+        // when it disappears. Otherwise near-equal areas swap the target every frame.
+        best = locked != null ? locked : biggest;
+        if (best != null && best.getFiducialId() != lockedTagId) {
+            lockedTagId = best.getFiducialId();
+            resetPid();
+        }
+        lockedSeenMs = System.currentTimeMillis();
 
         if (best == null) return;
         tx = best.getTargetXDegrees();
