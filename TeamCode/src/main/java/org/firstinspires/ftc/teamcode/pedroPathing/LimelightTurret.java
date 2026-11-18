@@ -32,12 +32,17 @@ public class LimelightTurret extends OpMode {
 
     public static String LIMELIGHT_NAME = "limelight";
     public static int PIPELINE = 1;                 // pipe_fiducial
-    /** The two tags on the hive. Aim between them so the turret sits on the goal centre. */
-    public static int[] HIVE_TAGS = {39, 40};
+    /** Blue hive tags. Aim between them so the turret sits on the goal centre. */
+    public static int[] BLUE_HIVE_TAGS = {39, 40};
+    /** Red hive tags, unused while ALLIANCE is BLUE. */
+    public static int[] RED_HIVE_TAGS = {};
+    public enum Alliance { BLUE, RED }
+    public static Alliance ALLIANCE = Alliance.BLUE;
+    public static int[] HIVE_TAGS = BLUE_HIVE_TAGS;
     /** true = use the midpoint of the hive tags; false = single tag (TARGET_TAG_ID or biggest). */
     public static boolean AIM_BETWEEN_HIVE_TAGS = true;
     public static int TARGET_TAG_ID = 0;            // used only when AIM_BETWEEN_HIVE_TAGS = false
-    public static double MAX_STALE_MS = 150;
+    public static double MAX_STALE_MS = 400;
 
     /** Camera-to-barrel angle: aim until tx equals this. 0 = camera parallel to the barrel. */
     public static double AIM_OFFSET_DEG = 0;
@@ -57,8 +62,18 @@ public class LimelightTurret extends OpMode {
     /** Derivative low-pass weight on the previous value (0.7 = smooth, 0 = raw). */
     public static double DERIV_FILTER = 0.7;
     /** Keep driving on the last good frame this long instead of dropping to zero. */
-    public static double STALE_HOLD_MS = 250;
+    public static double STALE_HOLD_MS = 400;
     public static double MANUAL_POWER = 0.18;
+
+    // ---- Turret travel guard ----
+    /**
+     * Continuous servos have no position feedback, so travel is dead-reckoned from commanded
+     * power. Set DEG_PER_SEC to the turret's measured speed at full servo power.
+     */
+    public static double TURRET_DEG_PER_SEC = 90;
+    public static double TURRET_LIMIT_DEG = 180;
+    /** X button re-zeros the dead-reckoned angle (park the turret facing forward first). */
+    public static boolean LIMITS_ENABLED = true;
 
     private Limelight3A limelight;
     private Turret turret;
@@ -71,6 +86,10 @@ public class LimelightTurret extends OpMode {
     private double lastErr, deriv, integral, cmdPower;
     private long lastPidNano;
     private boolean settled;
+
+    /** Dead-reckoned turret angle, degrees from where X was last pressed. */
+    private double turretAngleDeg;
+    private long lastAngleNano;
 
     /** Tag we are locked onto, so tiny area differences cannot steal the target. */
     private int lockedTagId = -1;
@@ -85,6 +104,7 @@ public class LimelightTurret extends OpMode {
 
     @Override
     public void init() {
+        HIVE_TAGS = ALLIANCE == Alliance.RED ? RED_HIVE_TAGS : BLUE_HIVE_TAGS;
         try {
             limelight = hardwareMap.get(Limelight3A.class, LIMELIGHT_NAME);
             limelight.pipelineSwitch(PIPELINE);
@@ -128,6 +148,7 @@ public class LimelightTurret extends OpMode {
             } else {
                 resetPid();
             }
+            turretPower = applyTravelLimit(turretPower, gamepad1.xWasPressed());
             if (turretPower != lastTurretPower) {
                 lastTurretPower = turretPower;
                 turret.setPower(turretPower);
@@ -153,7 +174,10 @@ public class LimelightTurret extends OpMode {
         telemetry.addData("settled", settled);
         telemetry.addData("power", turretPower);
         telemetry.addData("locked tag", lockedTagId);
-        telemetry.addData("hive tags", AIM_BETWEEN_HIVE_TAGS ? java.util.Arrays.toString(HIVE_TAGS) : "single");
+        telemetry.addData("hive tags", java.util.Arrays.toString(HIVE_TAGS));
+        telemetry.addData("alliance", ALLIANCE);
+        telemetry.addData("turret angle est", turretAngleDeg);
+        telemetry.addData("limit +/- deg", TURRET_LIMIT_DEG);
         telemetry.addData("turret", turret == null ? "NOT FOUND" : turret.describe());
         telemetry.addData("servo A / B", turret == null ? "-"
                 : String.format("%.3f / %.3f", turret.reported(), turret.reportedB()));
@@ -168,6 +192,31 @@ public class LimelightTurret extends OpMode {
                     limelight == null ? "noconfig" : reachable ? "ok" : "unreachable",
                     haveTag ? tagId : -1, tagList, tx, aimError, deriv, ta, turretPower, settled, fresh, autoAim, Turret.INVERT));
         }
+    }
+
+    /**
+     * Keeps the turret inside +/- TURRET_LIMIT_DEG by dead reckoning. A command that would push
+     * past the limit is dropped, so the turret cannot wind itself around the robot.
+     */
+    private double applyTravelLimit(double power, boolean zeroNow) {
+        long now = System.nanoTime();
+        double dt = lastAngleNano == 0 ? 0 : clamp((now - lastAngleNano) / 1e9, 0, 0.2);
+        lastAngleNano = now;
+
+        if (zeroNow) turretAngleDeg = 0;
+
+        double effective = Turret.INVERT ? -power : power;
+        turretAngleDeg += effective * TURRET_DEG_PER_SEC * dt;
+
+        if (!LIMITS_ENABLED) return power;
+        if (turretAngleDeg > TURRET_LIMIT_DEG) {
+            turretAngleDeg = TURRET_LIMIT_DEG;
+            if (effective > 0) return 0;
+        } else if (turretAngleDeg < -TURRET_LIMIT_DEG) {
+            turretAngleDeg = -TURRET_LIMIT_DEG;
+            if (effective < 0) return 0;
+        }
+        return power;
     }
 
     /** PD with filtered derivative, integral clamp, deadband hysteresis and output slew. */
