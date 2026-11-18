@@ -14,21 +14,30 @@ import java.util.List;
 /**
  * Competition TeleOp.
  *
+ * Two gamepads, as assigned on the Driver Station:
+ *   gamepad 1 (driver)   = START + A   (PS4/REV pad: Options + Cross)
+ *   gamepad 2 (operator) = START + B   (PS4/REV pad: Options + Circle)
+ *
  * Driver (gamepad 1):
  *   left stick ............ forward / strafe        right stick X ....... turn
+ *   dpad left / right ..... turret manual override  (auto-aim whenever a tag is visible)
+ *   A ..................... speed DOWN   100% -> 50% -> 10% -> 100%   (M2 by default)
+ *   B ..................... speed UP      10% -> 50% -> 100% -> 10%   (M1 by default)
+ *   Y ..................... movement-only mode (mechanisms off)
+ *   X ..................... shooting-only mode (drivetrain off)
+ *
+ * Operator (gamepad 2), or gamepad 1 for a single-pad run:
  *   left trigger .......... intake                  left bumper ......... intake reverse
  *   right trigger ......... shoot (RPM from Limelight range)   right bumper ... flywheel reverse
- *   dpad left / right ..... turret manual override  (auto-aim whenever a tag is visible)
- *   back paddle right ..... speed up    10% -> 50% -> 100% -> 10% (wraps)
- *   back paddle left ...... speed down  100% -> 50% -> 10% -> 100% (wraps)
- *   A ..................... movement-only mode (mechanisms off)
- *   B ..................... shooting-only mode (drivetrain off)
- *   A or B again .......... back to normal
+ *   dpad left / right ..... turret override too
+ *   A / B ................. the same movement-only / shooting-only toggles
  *
  * Speed paddles scale the drivetrain only, never the turret, intake or flywheel.
  *
- * Back paddles are not a standard FTC button. They are read as options/start (right) and
- * share/back (left); run "Test Gamepad (Built-in)" to see which one your controller reports.
+ * The REV USB PS4 Compatible Gamepad's M1/M2 buttons are NOT separate buttons: they report as
+ * whatever they are remapped to, and by default M1 = Circle (b) and M2 = Cross (a). That is why
+ * the mode toggles live on Y/X here. If you remap M1/M2 to D-pad up/down instead, set
+ * PADDLES_ARE_DEFAULT_M_BUTTONS = false and they will be read from dpad_up / dpad_down.
  */
 @Configurable
 @TeleOp(name = "Competition TeleOp", group = "Main")
@@ -56,6 +65,12 @@ public class CompetitionTeleOp extends OpMode {
     /** Speed paddle steps, smallest first. */
     public static double[] SPEED_LEVELS = {0.10, 0.50, 1.00};
 
+    /**
+     * True: M1/M2 are at their REV defaults, so right paddle arrives as Circle (b) and the
+     * left one as Cross (a). False: they were remapped to D-pad up/down.
+     */
+    public static boolean PADDLES_ARE_DEFAULT_M_BUTTONS = true;
+
     // ---- Mechanisms ----
     public static String INTAKE_NAME = "intakeMotor";
     public static double INTAKE_POWER = 1.0;
@@ -66,9 +81,9 @@ public class CompetitionTeleOp extends OpMode {
     public static double SHOOT_FALLBACK_POWER = 0.6;   // used when no range is available
     public static double SHOOTER_RPM_AT_FULL_POWER = 6000;
 
-    public static double TURRET_MANUAL_POWER = 0.30;
-    public static double AIM_POWER_PER_DEG = 0.03;
-    public static double AIM_MAX_POWER = 0.6;
+    public static double TURRET_MANUAL_POWER = 0.18;
+    public static double AIM_POWER_PER_DEG = 0.02;
+    public static double AIM_MAX_POWER = 0.35;
     public static double AIM_TOLERANCE_DEG = 0.8;
 
     private enum Mode { NORMAL, MOVE_ONLY, SHOOT_ONLY }
@@ -165,8 +180,12 @@ public class CompetitionTeleOp extends OpMode {
         if (follower != null) follower.update();
 
         // ---- Modes ----
-        if (gamepad1.aWasPressed()) mode = mode == Mode.MOVE_ONLY ? Mode.NORMAL : Mode.MOVE_ONLY;
-        if (gamepad1.bWasPressed()) mode = mode == Mode.SHOOT_ONLY ? Mode.NORMAL : Mode.SHOOT_ONLY;
+        if (gamepad1.yWasPressed() || gamepad2.aWasPressed()) {
+            mode = mode == Mode.MOVE_ONLY ? Mode.NORMAL : Mode.MOVE_ONLY;
+        }
+        if (gamepad1.xWasPressed() || gamepad2.bWasPressed()) {
+            mode = mode == Mode.SHOOT_ONLY ? Mode.NORMAL : Mode.SHOOT_ONLY;
+        }
 
         // ---- Speed paddles (drivetrain only) ----
         if (paddleRightPressed()) speedIndex = (speedIndex + 1) % SPEED_LEVELS.length;
@@ -239,8 +258,8 @@ public class CompetitionTeleOp extends OpMode {
         // ---- Turret: manual override, else auto-aim ----
         double turretPower = 0;
         if (mechAllowed) {
-            if (gamepad1.dpad_left) turretPower = -TURRET_MANUAL_POWER;
-            else if (gamepad1.dpad_right) turretPower = TURRET_MANUAL_POWER;
+            if (gamepad1.dpad_left || gamepad2.dpad_left) turretPower = -TURRET_MANUAL_POWER;
+            else if (gamepad1.dpad_right || gamepad2.dpad_right) turretPower = TURRET_MANUAL_POWER;
             else if (haveTag && freshTag() && Math.abs(tx) > AIM_TOLERANCE_DEG) {
                 turretPower = clamp(AIM_POWER_PER_DEG * tx, -AIM_MAX_POWER, AIM_MAX_POWER);
             }
@@ -252,9 +271,9 @@ public class CompetitionTeleOp extends OpMode {
         double wantedRpm = ShooterCalc.rpmForDistance(range);
         double shooterPower = 0;
         if (mechAllowed) {
-            if (gamepad1.right_bumper) {
+            if (gamepad1.right_bumper || gamepad2.right_bumper) {
                 shooterPower = SHOOTER_REVERSE_POWER;
-            } else if (gamepad1.right_trigger > TRIGGER_DEADBAND) {
+            } else if (gamepad1.right_trigger > TRIGGER_DEADBAND || gamepad2.right_trigger > TRIGGER_DEADBAND) {
                 shooterPower = Double.isNaN(wantedRpm)
                         ? SHOOT_FALLBACK_POWER
                         : clamp(wantedRpm / SHOOTER_RPM_AT_FULL_POWER, 0, 1);
@@ -265,8 +284,11 @@ public class CompetitionTeleOp extends OpMode {
         // ---- Intake ----
         double intakePower = 0;
         if (mechAllowed) {
-            if (gamepad1.left_bumper) intakePower = INTAKE_REVERSE_POWER;
-            else if (gamepad1.left_trigger > TRIGGER_DEADBAND) intakePower = INTAKE_POWER * gamepad1.left_trigger;
+            if (gamepad1.left_bumper || gamepad2.left_bumper) {
+                intakePower = INTAKE_REVERSE_POWER;
+            } else if (gamepad1.left_trigger > TRIGGER_DEADBAND || gamepad2.left_trigger > TRIGGER_DEADBAND) {
+                intakePower = INTAKE_POWER * Math.max(gamepad1.left_trigger, gamepad2.left_trigger);
+            }
         }
         setIntakePower(intakePower);
 
@@ -288,12 +310,14 @@ public class CompetitionTeleOp extends OpMode {
 
     // ---- helpers ----
 
+    /** M1, the right-hand paddle: Circle by default, or D-pad up when remapped. */
     private boolean paddleRightPressed() {
-        return gamepad1.optionsWasPressed() || gamepad1.startWasPressed();
+        return PADDLES_ARE_DEFAULT_M_BUTTONS ? gamepad1.bWasPressed() : gamepad1.dpadUpWasPressed();
     }
 
+    /** M2, the left-hand paddle: Cross by default, or D-pad down when remapped. */
     private boolean paddleLeftPressed() {
-        return gamepad1.shareWasPressed() || gamepad1.backWasPressed();
+        return PADDLES_ARE_DEFAULT_M_BUTTONS ? gamepad1.aWasPressed() : gamepad1.dpadDownWasPressed();
     }
 
     private void updateTag() {
