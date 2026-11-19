@@ -128,6 +128,15 @@ public class CompetitionTeleOp extends OpMode {
     public static boolean SHOOTER_USE_ENCODER = true;
     /** Fraction of full power the flywheel gets at SHOOTER_MAX_RPM (open-loop fallback). */
     public static double SHOOTER_RPM_AT_FULL_POWER = 440;
+
+    /**
+     * No encoder means no RPM control, so the shot is only repeatable if power is corrected for
+     * battery voltage: a sagging pack spins the wheel slower for the same command.
+     */
+    public static boolean SHOOTER_VOLTAGE_COMP = true;
+    /** Pack voltage the table was measured at. Charge to this before measuring shots. */
+    public static double SHOOTER_NOMINAL_VOLTAGE = 13.0;
+    public static double SHOOTER_MIN_VOLTAGE = 10.0;   // below this, stop trusting the scale
     /** Sanity clamp so a bad range cannot command a silly speed. */
     public static double SHOOTER_MAX_RPM = 6000;
 
@@ -216,6 +225,7 @@ public class CompetitionTeleOp extends OpMode {
     private double slewForward, slewStrafe, slewTurn;
     private double headingIntegral;
     private double lastShooterTargetRpm;
+    private double batteryVoltage = 12.5;
     /** False once we have commanded speed but measured none: encoders absent or unplugged. */
     private boolean encoderFeedback = true;
     private long rpmZeroSinceMs;
@@ -406,6 +416,7 @@ public class CompetitionTeleOp extends OpMode {
         // ---- Limelight ----
         updateTag();
 
+        readBattery();
         updateFeedForward();
         correctPose();
 
@@ -499,6 +510,7 @@ public class CompetitionTeleOp extends OpMode {
         telemetry.addData("shoot mode", SHOOT_MODE + (rangeReady ? "" : " (no range: calibrate DIST_K)"));
         telemetry.addData("flywheel rpm now", actualShooterRpm());
         telemetry.addData("flywheel mode", encoderFeedback ? "closed loop" : "OPEN LOOP (no encoder feedback)");
+        telemetry.addData("battery V", String.format("%.1f  (shot scaled from %.1f V)", batteryVoltage, SHOOTER_NOMINAL_VOLTAGE));
         telemetry.addData("shooter motors", shooterNames());
         telemetry.addData("auto shoot (pad2 Y)", AUTO_SHOOT);
         telemetry.addData("DIST_K (dpad up/down)", ShooterCalc.DIST_K);
@@ -527,8 +539,8 @@ public class CompetitionTeleOp extends OpMode {
             lastLogMs = nowMs;
             fieldAim.logMap();
             android.util.Log.i("TELEOP_TELEM", String.format(
-                    "mode=%s drive=%s follower=%s ff=%.3f yaw=%.0f rpm=%.0f/%.0f enc=%s speed=%.2f sticks=%.2f/%.2f/%.2f slew=%.2f/%.2f/%.2f tag=%d tx=%.1f range=%.1f shooter=%.2f ll=%s",
-                    mode, driveAllowed, follower != null, ffPower, yawRateDeg, actualShooterRpm(), lastShooterTargetRpm, encoderFeedback, speedScale, forward, strafe, turnStick,
+                    "mode=%s drive=%s follower=%s ff=%.3f yaw=%.0f V=%.1f rpm=%.0f/%.0f enc=%s speed=%.2f sticks=%.2f/%.2f/%.2f slew=%.2f/%.2f/%.2f tag=%d tx=%.1f range=%.1f shooter=%.2f ll=%s",
+                    mode, driveAllowed, follower != null, ffPower, yawRateDeg, batteryVoltage, actualShooterRpm(), lastShooterTargetRpm, encoderFeedback, speedScale, forward, strafe, turnStick,
                     slewForward, slewStrafe, slewTurn, haveTag ? tagId : -1, tx, range, shooterPower,
                     limelight == null ? "noconfig" : (limelight.isConnected() ? "ok" : "unreachable")));
         }
@@ -710,6 +722,25 @@ public class CompetitionTeleOp extends OpMode {
         }
     }
 
+    /**
+     * Scales a commanded power by nominal/actual pack voltage, so 0.60 delivers the same wheel
+     * speed at 12.2 V as it did at 13.0 V. Clamped at 1.0.
+     */
+    private double scaleForBattery(double power) {
+        if (!SHOOTER_VOLTAGE_COMP || power == 0) return power;
+        if (batteryVoltage < SHOOTER_MIN_VOLTAGE) return power;   // sensor bad or pack dying
+        double scale = SHOOTER_NOMINAL_VOLTAGE / batteryVoltage;
+        return clamp(power * scale, -1, 1);
+    }
+
+    private void readBattery() {
+        try {
+            if (hardwareMap.voltageSensor != null && hardwareMap.voltageSensor.iterator().hasNext()) {
+                batteryVoltage = hardwareMap.voltageSensor.iterator().next().getVoltage();
+            }
+        } catch (Exception ignored) { }
+    }
+
     /** Measured flywheel speed, RPM. Zero when the motors are missing. */
     private double actualShooterRpm() {
         if (!(shooterA instanceof DcMotorEx)) return 0;
@@ -793,7 +824,8 @@ public class CompetitionTeleOp extends OpMode {
         if (key == lastShooterPower) return;
         lastShooterPower = key;
 
-        double p = LimelightAim.SHOOTER_INVERT ? -power : power;
+        double scaled = scaleForBattery(power);
+        double p = LimelightAim.SHOOTER_INVERT ? -scaled : scaled;
         DcMotorEx a = shooterA instanceof DcMotorEx ? (DcMotorEx) shooterA : null;
         DcMotorEx b = shooterB instanceof DcMotorEx ? (DcMotorEx) shooterB : null;
 
@@ -813,7 +845,7 @@ public class CompetitionTeleOp extends OpMode {
             p = LimelightAim.SHOOTER_INVERT ? -power : power;
         }
         if (shooterA != null) {
-            if (power == 0 && shooterA instanceof DcMotorEx) {
+            if (scaled == 0 && shooterA instanceof DcMotorEx) {
                 ((DcMotorEx) shooterA).setVelocity(0);   // BRAKE holds the wheel, FLOAT coasts
             } else {
                 shooterA.setPower(p);

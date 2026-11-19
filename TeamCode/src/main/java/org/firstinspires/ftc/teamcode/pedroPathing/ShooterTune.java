@@ -39,6 +39,8 @@ public class ShooterTune extends OpMode {
     public static double STICK_STEP = 0.004;      // power per loop at full stick
     public static double TRIM_STEP = 0.01;        // dpad
     public static double MAX_POWER = 1.0;
+    public static boolean VOLTAGE_COMP = true;
+    public static double NOMINAL_VOLTAGE = 13.0;
 
     private Limelight3A limelight;
     private DcMotor shooterA, shooterB;
@@ -47,6 +49,7 @@ public class ShooterTune extends OpMode {
     private double range = -1;
     private double hiveTa;
     private int tagCount;
+    private double batteryVoltage = 12.5;
 
     @Override
     public void init() {
@@ -93,7 +96,15 @@ public class ShooterTune extends OpMode {
         } else if (gamepad1.right_trigger > 0.1) {
             applied = power;
         }
-        double p = LimelightAim.SHOOTER_INVERT ? -applied : applied;
+        try {
+            if (hardwareMap.voltageSensor != null && hardwareMap.voltageSensor.iterator().hasNext()) {
+                batteryVoltage = hardwareMap.voltageSensor.iterator().next().getVoltage();
+            }
+        } catch (Exception ignored) { }
+        double scaled = VOLTAGE_COMP && batteryVoltage > 10
+                ? clamp(applied * NOMINAL_VOLTAGE / batteryVoltage, -1, 1)
+                : applied;
+        double p = LimelightAim.SHOOTER_INVERT ? -scaled : scaled;
         if (shooterA != null) shooterA.setPower(p);
         if (shooterB != null) shooterB.setPower(LimelightAim.SHOOTER_B_REVERSED ? -p : p);
 
@@ -108,6 +119,7 @@ public class ShooterTune extends OpMode {
         telemetry.addData("hive tags seen", tagCount);
         telemetry.addData("set power", power);
         telemetry.addData("applied", applied);
+        telemetry.addData("battery V / scaled", String.format("%.1f -> %.2f", batteryVoltage, scaled));
         telemetry.addData("rpm", rpm());
         telemetry.addData("dist K", ShooterCalc.DIST_K);
         telemetry.addLine("trigger=spin  stick=power  A=record  bumper=reverse");
