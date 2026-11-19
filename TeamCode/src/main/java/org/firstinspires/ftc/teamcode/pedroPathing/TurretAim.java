@@ -42,18 +42,31 @@ public final class TurretAim {
     /** Continuous servos ignore very small commands; anything non-zero gets at least this. */
     public static double MIN_POWER = 0.03;
 
+    // ---- Stall (mechanical stop) detection ----
+    /** If the error has not improved by this much in STALL_MS, assume a stop and back off. */
+    public static double STALL_MS = 600;
+    public static double STALL_IMPROVE_DEG = 1.0;
+    /** How long to stop after a stall before trying again. */
+    public static double STALL_BACKOFF_MS = 400;
+
     private double lastErr;
     private double deriv;
     private double out;              // last commanded power (slew state)
     private long lastNs;
 
     private long lastFreshNs;
+    private long lastImproveNs;
+    private double bestErr;
+    private long stallUntilNs;
     private double searchDir = 1;
     private long searchSwitchNs;
     private boolean searching;
 
     public void reset() {
         lastErr = 0;
+        lastImproveNs = 0;
+        bestErr = 0;
+        stallUntilNs = 0;
         deriv = 0;
         out = 0;
         lastNs = 0;
@@ -61,6 +74,11 @@ public final class TurretAim {
         searchDir = 1;
         searchSwitchNs = 0;
         searching = false;
+    }
+
+    /** True while it is backing off a mechanical stop. */
+    public boolean isStalled() {
+        return stallUntilNs != 0 && System.currentTimeMillis() < stallUntilNs;
     }
 
     /** True while it is sweeping for a tag instead of tracking one. */
@@ -108,6 +126,25 @@ public final class TurretAim {
 
         if (Math.abs(errDeg) <= DEADBAND_DEG) {
             lastErr = errDeg;
+            deriv = 0;
+            out = slew(out, 0, dt);
+            return out;
+        }
+
+        // Stall guard: pushing a stop never reduces the error, so stop wasting the servo.
+        long nowMs = now / 1000000L;
+        if (stallUntilNs != 0 && nowMs < stallUntilNs) {
+            out = slew(out, 0, dt);
+            return out;
+        }
+        if (Math.abs(errDeg) < Math.abs(bestErr) - STALL_IMPROVE_DEG || Math.signum(errDeg) != Math.signum(bestErr)) {
+            bestErr = errDeg;
+            lastImproveNs = now;
+        } else if (lastImproveNs != 0 && (now - lastImproveNs) / 1e6 > STALL_MS) {
+            // No progress for STALL_MS: assume the turret is against a stop.
+            stallUntilNs = nowMs + (long) STALL_BACKOFF_MS;
+            lastImproveNs = now;
+            bestErr = errDeg;
             deriv = 0;
             out = slew(out, 0, dt);
             return out;

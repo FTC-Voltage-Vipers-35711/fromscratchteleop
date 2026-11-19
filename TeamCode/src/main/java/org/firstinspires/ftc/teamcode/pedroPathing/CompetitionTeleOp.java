@@ -107,6 +107,8 @@ public class CompetitionTeleOp extends OpMode {
     public static Alliance ALLIANCE = Alliance.RED;             // red hive takes priority
     /** If no alliance tag is in view, still lock onto whatever AprilTag is there. */
     public static boolean LOCK_ANY_TAG = true;
+    /** Wait this long with no alliance tag before falling back, so the aim cannot flip hives. */
+    public static double ANY_FALLBACK_MS = 1000;
     /** Average every visible tag in the set, so the aim sits between them. */
     public static boolean AIM_AVERAGE_TAGS = true;
     public static int[] HIVE_TAGS = BLUE_HIVE_TAGS;
@@ -197,6 +199,7 @@ public class CompetitionTeleOp extends OpMode {
     private double tx, ty, ta;
     /** Area of the biggest hive tag only, used for the shot distance. */
     private double hiveTa;
+    private long lastAllianceSeenMs;
 
     // Per-hive-tag angle memory, so the midpoint does not jump when one tag leaves the frame.
     private final double[] hiveTxMem = {Double.NaN, Double.NaN};
@@ -526,8 +529,12 @@ public class CompetitionTeleOp extends OpMode {
             if (best == null || t.getTargetArea() > best.getTargetArea()) best = t;
         }
 
-        if (n == 0 && LOCK_ANY_TAG && anyN > 0) {
-            // No alliance tag in view: still lock on and point at whatever tags are there.
+        if (n > 0) {
+            lastAllianceSeenMs = nowMs;
+        } else if (LOCK_ANY_TAG && anyN > 0
+                && nowMs - lastAllianceSeenMs > ANY_FALLBACK_MS) {
+            // Alliance hive has been out of view for a while: lock whatever is there instead of
+            // hunting. The delay is what stops it flipping between the red and blue hives.
             sumTx = anySum;
             n = anyN;
             for (LLResultTypes.FiducialResult t : tags) hiveTa = Math.max(hiveTa, t.getTargetArea());

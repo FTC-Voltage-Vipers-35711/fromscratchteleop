@@ -37,6 +37,8 @@ public class LimelightTurret extends OpMode {
     public static int[] HIVE_TAGS = RED_HIVE_TAGS;
     /** If none of the alliance tags are visible, lock onto any AprilTag instead. */
     public static boolean LOCK_ANY_TAG = true;
+    /** Wait this long before falling back, so the aim cannot flip between hives. */
+    public static double ANY_FALLBACK_MS = 1000;
     /** Point at the average angle of everything visible in the set. */
     public static boolean AVERAGE_TAGS = true;
     public static int TARGET_TAG_ID = 0;          // 0 = biggest hive tag
@@ -54,6 +56,7 @@ public class LimelightTurret extends OpMode {
     private int tagId = -1;
     private double tx, ty, ta;
     private long lastSeenMs;
+    private long lastAllianceSeenMs;
     private String tagList = "-";
 
     @Override
@@ -171,10 +174,12 @@ public class LimelightTurret extends OpMode {
         double usedSum;
         int usedN;
         if (nSet > 0) {
+            lastAllianceSeenMs = System.currentTimeMillis();
             usedSum = sumSet;
             usedN = nSet;
             ta = setTa;
-        } else if (LOCK_ANY_TAG && nAny > 0) {
+        } else if (LOCK_ANY_TAG && nAny > 0
+                && System.currentTimeMillis() - lastAllianceSeenMs > ANY_FALLBACK_MS) {
             usedSum = sumAny;
             usedN = nAny;
             ta = anyTa;
