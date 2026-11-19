@@ -101,13 +101,17 @@ public class CompetitionTeleOp extends OpMode {
     public static ShootMode SHOOT_MODE = ShootMode.RANGE_BALLISTIC;
 
     /** Hive tags used for the distance and the aim midpoint. */
-    public static int[] BLUE_HIVE_TAGS = {38, 39};   // verified on the robot 2026-11-18
-    public static int[] RED_HIVE_TAGS = {};        // fill in when the red hive ids are known
+    public static int[] BLUE_HIVE_TAGS = {38, 39};              // verified 2026-11-18
+    public static int[] RED_HIVE_TAGS = {30, 31, 32, 33, 34};   // red hive, four tags plus one
     public enum Alliance { BLUE, RED }
-    public static Alliance ALLIANCE = Alliance.BLUE;
+    public static Alliance ALLIANCE = Alliance.RED;             // red hive takes priority
+    /** If no alliance tag is in view, still lock onto whatever AprilTag is there. */
+    public static boolean LOCK_ANY_TAG = true;
+    /** Average every visible tag in the set, so the aim sits between them. */
+    public static boolean AIM_AVERAGE_TAGS = true;
     public static int[] HIVE_TAGS = BLUE_HIVE_TAGS;
     /** Aim at the midpoint of the two hive tags instead of one of them. */
-    public static boolean AIM_HIVE_MIDPOINT = false;   // one tag is stable; midpoint flapped with 2
+    public static boolean AIM_HIVE_MIDPOINT = true;    // average the visible hive tags
     /** Keep a hive tag's last angle this long when it leaves the frame. */
     /** Short on purpose: a 3 s old angle is useless on a turning robot. */
     public static double TAG_MEMORY_MS = 600;
@@ -501,36 +505,42 @@ public class CompetitionTeleOp extends OpMode {
         LLResultTypes.FiducialResult best = null;
         hiveTa = 0;
         long nowMs = System.currentTimeMillis();
+        double sumTx = 0;
+        int n = 0;
+        double anySum = 0;
+        int anyN = 0;
+
         for (LLResultTypes.FiducialResult t : tags) {
-            int hiveIdx = hiveIndex(t.getFiducialId());
-            if (hiveIdx >= 0) {
+            boolean inSet = false;
+            for (int id : HIVE_TAGS) if (t.getFiducialId() == id) inSet = true;
+
+            if (inSet) {
                 hiveTa = Math.max(hiveTa, t.getTargetArea());
-                hiveTxMem[hiveIdx] = t.getTargetXDegrees();
-                hiveStamp[hiveIdx] = nowMs;
+                sumTx += t.getTargetXDegrees();
+                n++;
             }
-            if (TARGET_TAG_ID != 0 && t.getFiducialId() != TARGET_TAG_ID) continue;
+
+            // Fallback pool: every tag on the field, used only when no alliance tag is visible.
+            anySum += t.getTargetXDegrees();
+            anyN++;
             if (best == null || t.getTargetArea() > best.getTargetArea()) best = t;
         }
 
-        if (AIM_HIVE_MIDPOINT) {
-            // Average whatever hive tags are visible, remembering each one for TAG_MEMORY_MS.
-            double sum = 0;
-            int n = 0;
-            for (int i = 0; i < hiveTxMem.length; i++) {
-                if (!Double.isNaN(hiveTxMem[i]) && nowMs - hiveStamp[i] < TAG_MEMORY_MS) {
-                    sum += hiveTxMem[i];
-                    n++;
-                }
-            }
-            if (n > 0) {
-                tx = sum / n;
-                ty = 0;
-                ta = hiveTa;
-                tagId = -n;                     // negative = midpoint of n hive tags
-                lastSeenMs = nowMs;             // a real frame arrived this loop
-                haveTag = true;
-                return;
-            }
+        if (n == 0 && LOCK_ANY_TAG && anyN > 0) {
+            // No alliance tag in view: still lock on and point at whatever tags are there.
+            sumTx = anySum;
+            n = anyN;
+            for (LLResultTypes.FiducialResult t : tags) hiveTa = Math.max(hiveTa, t.getTargetArea());
+        }
+
+        if (AIM_AVERAGE_TAGS && n > 0) {
+            tx = sumTx / n;                     // middle of everything visible in the set
+            ty = 0;
+            ta = hiveTa;
+            tagId = -n;                         // negative = averaged over n tags
+            lastSeenMs = nowMs;
+            haveTag = true;
+            return;
         }
 
         if (best == null) return;

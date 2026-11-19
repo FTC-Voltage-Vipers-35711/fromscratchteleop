@@ -30,8 +30,15 @@ public class LimelightTurret extends OpMode {
 
     public static String LIMELIGHT_NAME = "limelight";
     public static int PIPELINE = 1;
-    /** Blue hive tags: 38 and 39, verified on the robot. */
-    public static int[] HIVE_TAGS = {38, 39};
+    public enum Alliance { BLUE, RED }
+    public static Alliance ALLIANCE = Alliance.RED;      // red hive takes priority
+    public static int[] BLUE_HIVE_TAGS = {38, 39};
+    public static int[] RED_HIVE_TAGS = {30, 31, 32, 33, 34};
+    public static int[] HIVE_TAGS = RED_HIVE_TAGS;
+    /** If none of the alliance tags are visible, lock onto any AprilTag instead. */
+    public static boolean LOCK_ANY_TAG = true;
+    /** Point at the average angle of everything visible in the set. */
+    public static boolean AVERAGE_TAGS = true;
     public static int TARGET_TAG_ID = 0;          // 0 = biggest hive tag
     public static double AIM_OFFSET_DEG = 0;      // camera-to-barrel offset
 
@@ -51,6 +58,7 @@ public class LimelightTurret extends OpMode {
 
     @Override
     public void init() {
+        HIVE_TAGS = ALLIANCE == Alliance.RED ? RED_HIVE_TAGS : BLUE_HIVE_TAGS;
         Turret.SERVO_IS_CONTINUOUS = true;
         Turret.MIRROR_B = false;
         Turret.INVERT = false;
@@ -134,29 +142,59 @@ public class LimelightTurret extends OpMode {
         }
 
         StringBuilder ids = new StringBuilder();
-        LLResultTypes.FiducialResult best = null;
-        LLResultTypes.FiducialResult bestAny = null;
+        double sumSet = 0, sumAny = 0;
+        int nSet = 0, nAny = 0;
+        double setTa = 0, anyTa = 0;
+        int anyId = -1;
+
         for (LLResultTypes.FiducialResult t : tags) {
             if (ids.length() > 0) ids.append(',');
             ids.append(t.getFiducialId());
-            if (bestAny == null || t.getTargetArea() > bestAny.getTargetArea()) bestAny = t;
-            if (TARGET_TAG_ID != 0) {
-                if (t.getFiducialId() == TARGET_TAG_ID) best = t;
-                continue;
+
+            sumAny += t.getTargetXDegrees();
+            nAny++;
+            if (t.getTargetArea() > anyTa) {
+                anyTa = t.getTargetArea();
+                anyId = t.getFiducialId();
             }
-            for (int id : HIVE_TAGS) {
-                if (t.getFiducialId() == id && (best == null || t.getTargetArea() > best.getTargetArea())) best = t;
+
+            boolean inSet = false;
+            for (int id : HIVE_TAGS) if (t.getFiducialId() == id) inSet = true;
+            if (inSet) {
+                sumSet += t.getTargetXDegrees();
+                nSet++;
+                setTa = Math.max(setTa, t.getTargetArea());
             }
         }
         tagList = ids.toString();
-        if (best == null) best = bestAny;
 
-        tx = best.getTargetXDegrees();
-        ty = best.getTargetYDegrees();
-        ta = best.getTargetArea();
-        tagId = best.getFiducialId();
+        double usedSum;
+        int usedN;
+        if (nSet > 0) {
+            usedSum = sumSet;
+            usedN = nSet;
+            ta = setTa;
+        } else if (LOCK_ANY_TAG && nAny > 0) {
+            usedSum = sumAny;
+            usedN = nAny;
+            ta = anyTa;
+        } else {
+            haveTag = false;
+            return;
+        }
+
+        tx = AVERAGE_TAGS ? usedSum / usedN : usedSum;
+        ty = 0;
+        tagId = usedN > 1 ? -usedN : (nSet > 0 ? firstIdInSet(tags) : anyId);
         lastSeenMs = System.currentTimeMillis();
         haveTag = true;
+    }
+
+    private int firstIdInSet(List<LLResultTypes.FiducialResult> tags) {
+        for (LLResultTypes.FiducialResult t : tags) {
+            for (int id : HIVE_TAGS) if (t.getFiducialId() == id) return id;
+        }
+        return -1;
     }
 
     @Override
