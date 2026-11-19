@@ -150,6 +150,18 @@ public class CompetitionTeleOp extends OpMode {
     public static double SHOOT_FALLBACK_POWER = 0.6;   // used when no range is available
 
     public static double TURRET_MANUAL_POWER = TurretAim.MANUAL_POWER;
+    // ---- Odometry feed-forward: stop the robot's own motion moving the aim point ----
+    public static boolean FF_ENABLED = true;
+    /** Turret speed at full servo power, deg/s. Measure it; 90 is a placeholder. */
+    public static double TURRET_RATE_DEG_PER_SEC = 90;
+    /** 1.0 = fully cancel the robot's yaw. Less if it overshoots. */
+    public static double FF_YAW_GAIN = 1.0;
+    /** 1.0 = fully cancel the sideways drift of the target bearing. */
+    public static double FF_LAT_GAIN = 1.0;
+    public static double FF_MAX_POWER = 0.20;
+    /** Flip if the compensation makes the error worse instead of better. */
+    public static double FF_SIGN = 1;
+
     /** Lost-target sweep. */
     public static double SEARCH_POWER = 0.30;
     public static double SEARCH_SWEEP_MS = 800;
@@ -170,6 +182,10 @@ public class CompetitionTeleOp extends OpMode {
     private long sweepStartMs;
     private double searchDir = 1;
     private long lastFrameMs;
+    private double prevHeadingRad, prevX, prevY;
+    private long prevPoseNs;
+    private double ffPower;
+    private double yawRateDeg;
     private Follower follower;
     private DcMotor shooterA, shooterB, intake;
 
@@ -370,6 +386,8 @@ public class CompetitionTeleOp extends OpMode {
         // ---- Limelight ----
         updateTag();
 
+        updateFeedForward();
+
         // ---- Turret: manual override, else box aim, else search sweep ----
         double turretPower = 0;
         if (mechAllowed) {
@@ -383,6 +401,7 @@ public class CompetitionTeleOp extends OpMode {
             } else {
                 turretPower = 0;          // no search: hold still until a tag comes back
             }
+            if (freshAim && FF_ENABLED) turretPower = clamp(turretPower + ffPower, -1, 1);
         }
         setTurretPower(turretPower);
 
@@ -451,6 +470,7 @@ public class CompetitionTeleOp extends OpMode {
         telemetry.addData("shooter power", shooterPower);
         telemetry.addData("turret power", turretPower);
         telemetry.addData("aim state", aim.isSearching() ? "SEARCHING" : "TRACKING");
+        telemetry.addData("odom ff", String.format("%.3f  (yaw %.0f deg/s)", ffPower, yawRateDeg));
         telemetry.addData("intake power", intakePower);
         telemetry.addData("drivetrain", follower == null ? "MISSING" : "ok");
         // isConnected() is a local timestamp check; getStatus() is a blocking HTTP GET.
@@ -467,8 +487,8 @@ public class CompetitionTeleOp extends OpMode {
         if (nowMs - lastLogMs > 1000) {
             lastLogMs = nowMs;
             android.util.Log.i("TELEOP_TELEM", String.format(
-                    "mode=%s drive=%s follower=%s rpm=%.0f/%.0f enc=%s speed=%.2f sticks=%.2f/%.2f/%.2f slew=%.2f/%.2f/%.2f tag=%d tx=%.1f range=%.1f shooter=%.2f ll=%s",
-                    mode, driveAllowed, follower != null, actualShooterRpm(), lastShooterTargetRpm, encoderFeedback, speedScale, forward, strafe, turnStick,
+                    "mode=%s drive=%s follower=%s ff=%.3f yaw=%.0f rpm=%.0f/%.0f enc=%s speed=%.2f sticks=%.2f/%.2f/%.2f slew=%.2f/%.2f/%.2f tag=%d tx=%.1f range=%.1f shooter=%.2f ll=%s",
+                    mode, driveAllowed, follower != null, ffPower, yawRateDeg, actualShooterRpm(), lastShooterTargetRpm, encoderFeedback, speedScale, forward, strafe, turnStick,
                     slewForward, slewStrafe, slewTurn, haveTag ? tagId : -1, tx, range, shooterPower,
                     limelight == null ? "noconfig" : (limelight.isConnected() ? "ok" : "unreachable")));
         }
@@ -655,6 +675,51 @@ public class CompetitionTeleOp extends OpMode {
         if (!(shooterA instanceof DcMotorEx)) return 0;
         double ticksPerSec = ((DcMotorEx) shooterA).getVelocity();
         return ticksPerSec * 60.0 / SHOOTER_TICKS_PER_REV;
+    }
+
+    /**
+     * Feed-forward from odometry. A yaw of +dpsi makes the target appear dpsi further right, so
+     * the turret must rotate the same amount the other way to hold the aim point in the field.
+     * Sideways travel does the same at a rate of v_right / range.
+     */
+    private void updateFeedForward() {
+        ffPower = 0;
+        if (follower == null) {
+            return;
+        }
+
+        long now = System.nanoTime();
+        double dt = prevPoseNs == 0 ? 0 : (now - prevPoseNs) / 1e9;
+        prevPoseNs = now;
+
+        double heading = follower.getPose().getHeading();
+        double x = follower.getPose().getX();
+        double y = follower.getPose().getY();
+
+        if (dt <= 0 || dt > 0.5) {
+            prevHeadingRad = heading;
+            prevX = x;
+            prevY = y;
+            return;
+        }
+
+        yawRateDeg = Math.toDegrees(wrapPi(heading - prevHeadingRad)) / dt;
+
+        double vxField = (x - prevX) / dt;
+        double vyField = (y - prevY) / dt;
+        double vRight = -vxField * Math.sin(heading) + vyField * Math.cos(heading);
+        double range = ShooterCalc.distanceFromArea(hiveTa);
+        double latRateDeg = range > 5 ? Math.toDegrees(vRight / range) : 0;
+
+        prevHeadingRad = heading;
+        prevX = x;
+        prevY = y;
+
+        if (!FF_ENABLED || TURRET_RATE_DEG_PER_SEC <= 1) {
+            return;
+        }
+        double wantRate = yawRateDeg + latRateDeg;
+        ffPower = clamp(FF_SIGN * wantRate / TURRET_RATE_DEG_PER_SEC, -FF_MAX_POWER, FF_MAX_POWER);
     }
 
     private void setShooterSpeed(double power, double rpm) {
