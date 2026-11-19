@@ -1,30 +1,27 @@
 package org.firstinspires.ftc.teamcode.pedroPathing;
 
+import android.util.Log;
+
 import com.pedropathing.geometry.Pose;
 
+import java.util.HashMap;
+import java.util.Map;
+
 /**
- * Coarse turret aiming from odometry, with the Limelight only trimming.
+ * Turret aiming from a field map, with the camera as a correction.
  *
- * The problem this solves: the turret has no encoder, so its absolute angle is unknown, and
- * vision alone is bad at searching (a blind sweep over a 54 degree field of view takes forever).
- * Odometry always knows where the robot is, so if the goal's field position is known, the turret
- * can be pointed at it with no vision at all; the camera then only has to correct drift.
+ * Odometry is the reference: it always knows where the robot is. Every tag position in
+ * TagMap is solved once by range-only trilateration (angles are excluded because they carry
+ * the unknown turret angle), then the turret points at the tag from pose alone. Sightings
+ * re-anchor the turret's own angle so its dead-reckoning cannot drift away unnoticed.
  *
- * Two unknowns get solved here:
- *   1. The goal's field position, by range-only trilateration from sightings (range comes from
- *      the tag area). Angles are deliberately NOT used: they carry the unknown turret angle, so
- *      folding them in would bake turret drift into the goal position.
- *   2. The turret's own angle, anchored from a sighting:
- *          delta = (bearing to goal) - (robot heading) + tx
- *      and then integrated from commanded power between sightings.
- *
- * Everything here is metres-free: inches and degrees, Pedro pose conventions (CCW positive).
+ * Units: inches, degrees, Pedro pose (CCW positive heading).
  */
 public final class FieldAim {
 
-    /** Turret speed at full servo power, degrees per second. MEASURE THIS. */
+    /** Turret speed at full servo power, deg/s. MEASURE THIS on the bench. */
     public static double RATE_DEG_PER_SEC = 90;
-    /** Sign that makes a positive power reduce a positive turret-angle error. */
+    /** Sign that makes positive power reduce a positive turret angle error. */
     public static double POWER_SIGN = -1;
 
     public static double KP = 0.030;
@@ -34,62 +31,56 @@ public final class FieldAim {
     public static double SLEW_PER_SEC = 1.5;
     public static double MIN_POWER = 0.02;
 
-    /** Re-anchor the turret angle from a sighting with this gain (slew, never a jump). */
     public static double ANCHOR_GAIN = 0.35;
-    /** Drop the anchor if a sighting disagrees with the model by more than this. */
     public static double ANCHOR_MAX_RESIDUAL_DEG = 20;
-    /** Range sanity window for a sighting to be used for trilateration. */
-    public static double MIN_RANGE_IN = 15, MAX_RANGE_IN = 200;
 
+    public static double MIN_RANGE_IN = 15, MAX_RANGE_IN = 200;
     private static final int MAX_SIGHTINGS = 24;
 
-    private double goalX = Double.NaN, goalY = Double.NaN;
-    private final double[] sx = new double[MAX_SIGHTINGS];
-    private final double[] sy = new double[MAX_SIGHTINGS];
-    private final double[] sd = new double[MAX_SIGHTINGS];
-    private int sightingCount;
-    /** Sightings are only valid for the tag they came from; switching tags restarts the fit. */
-    private int goalTagId = Integer.MIN_VALUE;
+    /** One trilateration fit per tag id. */
+    private static final class Fit {
+        final double[] sx = new double[MAX_SIGHTINGS];
+        final double[] sy = new double[MAX_SIGHTINGS];
+        final double[] sd = new double[MAX_SIGHTINGS];
+        int n;
+        double x = Double.NaN, y = Double.NaN;
+    }
 
-    /** Turret angle relative to the robot. NaN until a sighting anchors it. */
+    private final Map<Integer, Fit> fits = new HashMap<>();
+    private int aimTagId = -1;
+
     private double deltaDeg = Double.NaN;
     private boolean anchored;
 
     private double lastErr, deriv, out;
     private long lastNs;
 
-    public boolean hasGoal() {
-        return !Double.isNaN(goalX);
-    }
-
     public boolean isAnchored() {
         return anchored;
-    }
-
-    public double goalX() {
-        return goalX;
-    }
-
-    public double goalY() {
-        return goalY;
     }
 
     public double deltaDeg() {
         return deltaDeg;
     }
 
-    public int sightingCount() {
-        return sightingCount;
-    }
-
     public double lastPower() {
         return out;
     }
 
+    public boolean hasTag(int id) {
+        return TagMap.has(id);
+    }
+
+    /** Bearing from the robot to a mapped tag, degrees; NaN when unknown. */
+    public double bearingToTagDeg(Pose pose, int id) {
+        double[] p = TagMap.get(id);
+        if (p == null) return Double.NaN;
+        return Math.toDegrees(Math.atan2(p[1] - pose.getY(), p[0] - pose.getX()));
+    }
+
     public void reset() {
-        goalX = Double.NaN;
-        goalY = Double.NaN;
-        sightingCount = 0;
+        fits.clear();
+        aimTagId = -1;
         deltaDeg = Double.NaN;
         anchored = false;
         lastErr = 0;
@@ -98,59 +89,36 @@ public final class FieldAim {
         lastNs = 0;
     }
 
-    /** Skip trilateration when the goal position is already known (e.g. from the field map). */
-    public void setGoal(double x, double y) {
-        goalX = x;
-        goalY = y;
-    }
-
-    /** Bearing from the robot to the goal, degrees, or NaN without a goal. */
-    public double goalBearingDeg(Pose pose) {
-        if (!hasGoal()) return Double.NaN;
-        return Math.toDegrees(Math.atan2(goalY - pose.getY(), goalX - pose.getX()));
-    }
-
     /**
-     * @param pose        current robot pose
-     * @param txDeg       tag angle from the camera, degrees (positive = right of centre)
-     * @param rangeIn     distance to the tag from the camera, inches (from tag area)
-     * @param tagFresh    true when tx/range came from a fresh frame
+     * @param pose    current robot pose (odometry)
+     * @param txDeg   tag angle from the camera, positive = right of centre
+     * @param rangeIn distance to the tag from the camera, from the tag area
+     * @param fresh   true when tx/range came from a new frame
+     * @param tagId   the tag being tracked
      * @return servo power
      */
-    public double update(Pose pose, double txDeg, double rangeIn, boolean tagFresh) {
-        return update(pose, txDeg, rangeIn, tagFresh, Integer.MIN_VALUE);
-    }
-
-    public double update(Pose pose, double txDeg, double rangeIn, boolean tagFresh, int tagId) {
+    public double update(Pose pose, double txDeg, double rangeIn, boolean fresh, int tagId) {
         long now = System.nanoTime();
         double dt = lastNs == 0 ? 0.02 : Math.min((now - lastNs) / 1e9, 0.1);
         lastNs = now;
 
-        if (tagId != Integer.MIN_VALUE && tagId != goalTagId) {
-            // Different tag means a different structure: throw away the old fit.
-            goalTagId = tagId;
-            sightingCount = 0;
-            goalX = Double.NaN;
-            goalY = Double.NaN;
-            anchored = false;
-            deltaDeg = Double.NaN;
+        if (tagId > 0) aimTagId = tagId;
+
+        if (fresh && aimTagId > 0 && rangeIn > MIN_RANGE_IN && rangeIn < MAX_RANGE_IN) {
+            Fit fit = fits.computeIfAbsent(aimTagId, k -> new Fit());
+            addSighting(fit, pose, rangeIn);
+            solve(fit, aimTagId);
         }
 
-        if (tagFresh && rangeIn > MIN_RANGE_IN && rangeIn < MAX_RANGE_IN) {
-            addSighting(pose, rangeIn);
-            solveGoal();
-        }
-
-        // Everything below needs the goal; without it this is blind and must do nothing.
-        if (!hasGoal()) {
+        double[] target = aimTagId > 0 ? TagMap.get(aimTagId) : null;
+        if (target == null) {
             out = slew(out, 0, dt);
             return out;
         }
 
-        double bearing = goalBearingDeg(pose);
+        double bearing = Math.toDegrees(Math.atan2(target[1] - pose.getY(), target[0] - pose.getX()));
 
-        if (tagFresh) {
-            // Anchor the turret's own angle from this sighting, slewing rather than jumping.
+        if (fresh) {
             double heading = Math.toDegrees(pose.getHeading());
             double anchor = wrap180(bearing - heading + txDeg);
             if (!anchored) {
@@ -169,9 +137,8 @@ public final class FieldAim {
             return out;
         }
 
-        // Coarse aim: where the turret should be versus where it is.
-        double headingDeg = Math.toDegrees(pose.getHeading());
-        double wanted = wrap180(bearing - headingDeg);
+        // Coarse aim from the map.
+        double wanted = wrap180(bearing - Math.toDegrees(pose.getHeading()));
         double err = wrap180(wanted - deltaDeg);
 
         if (Math.abs(err) <= DEADBAND_DEG) {
@@ -188,49 +155,43 @@ public final class FieldAim {
             out = slew(out, cmd, dt);
         }
 
-        // Integrate the turret angle from what we actually commanded.
         deltaDeg = wrap180(deltaDeg + out * RATE_DEG_PER_SEC * dt);
         return out;
     }
 
-    // ---- goal solving ----
+    // ---- map building ----
 
-    private void addSighting(Pose p, double range) {
-        // Replace a near-duplicate position instead of stacking the same point.
-        for (int i = 0; i < sightingCount; i++) {
-            double dx = sx[i] - p.getX(), dy = sy[i] - p.getY();
-            if (dx * dx + dy * dy < 36) {              // within 6 in: update the range
-                sd[i] = range;
+    private void addSighting(Fit fit, Pose p, double range) {
+        for (int i = 0; i < fit.n; i++) {
+            double dx = fit.sx[i] - p.getX(), dy = fit.sy[i] - p.getY();
+            if (dx * dx + dy * dy < 36) {     // within 6 in: refresh the range, do not stack
+                fit.sd[i] = range;
                 return;
             }
         }
-        if (sightingCount < MAX_SIGHTINGS) {
-            sx[sightingCount] = p.getX();
-            sy[sightingCount] = p.getY();
-            sd[sightingCount] = range;
-            sightingCount++;
+        if (fit.n < MAX_SIGHTINGS) {
+            fit.sx[fit.n] = p.getX();
+            fit.sy[fit.n] = p.getY();
+            fit.sd[fit.n] = range;
+            fit.n++;
         }
     }
 
-    /**
-     * Range-only trilateration: |G - Si| = di. Subtracting row i from row 0 linearises it into a
-     * 2x2 least squares, re-linearised about the current estimate a few times.
-     */
-    private void solveGoal() {
-        if (sightingCount < 3) return;
+    /** Range-only Gauss-Newton on |G - Si| = di, seeded from the first sighting. */
+    private void solve(Fit fit, int tagId) {
+        if (fit.n < 3) return;
 
-        double gx = Double.isNaN(goalX) ? sx[0] : goalX;
-        double gy = Double.isNaN(goalY) ? sy[0] : goalY;
+        double gx = Double.isNaN(fit.x) ? fit.sx[0] : fit.x;
+        double gy = Double.isNaN(fit.y) ? fit.sy[0] : fit.y;
 
         for (int iter = 0; iter < 4; iter++) {
             double a11 = 0, a12 = 0, a22 = 0, b1 = 0, b2 = 0;
-            for (int i = 1; i < sightingCount; i++) {
-                double r = Math.max(5, Math.hypot(gx - sx[i], gy - sy[i]));
-                double dr = sd[i] - r;                 // how wrong the range is at this guess
+            for (int i = 0; i < fit.n; i++) {
+                double r = Math.max(5, Math.hypot(gx - fit.sx[i], gy - fit.sy[i]));
+                double dr = fit.sd[i] - r;
                 if (Double.isNaN(dr)) continue;
-                double ux = (gx - sx[i]) / r;
-                double uy = (gy - sy[i]) / r;
-                // Jacobian row: d|G-Si|/dG = unit vector
+                double ux = (gx - fit.sx[i]) / r;
+                double uy = (gy - fit.sy[i]) / r;
                 a11 += ux * ux;
                 a12 += ux * uy;
                 a22 += uy * uy;
@@ -238,14 +199,20 @@ public final class FieldAim {
                 b2 += uy * dr;
             }
             double det = a11 * a22 - a12 * a12;
-            if (Math.abs(det) < 1e-9) return;          // collinear sightings: no information
+            if (Math.abs(det) < 1e-9) return;      // collinear sightings carry no information
             gx += (a22 * b1 - a12 * b2) / det;
             gy += (a11 * b2 - a12 * b1) / det;
         }
 
-        if (Math.abs(gx) > 400 || Math.abs(gy) > 400) return;   // nonsense, keep the old goal
-        goalX = gx;
-        goalY = gy;
+        if (Math.abs(gx) > 500 || Math.abs(gy) > 500) return;
+        fit.x = gx;
+        fit.y = gy;
+        TagMap.put(tagId, gx, gy);
+    }
+
+    /** Log one line per second so the learned map can be pasted into TagMap.BAKED. */
+    public void logMap() {
+        Log.i("TAGMAP", TagMap.dump() + " tags=" + TagMap.learnedCount());
     }
 
     private double slew(double current, double target, double dt) {

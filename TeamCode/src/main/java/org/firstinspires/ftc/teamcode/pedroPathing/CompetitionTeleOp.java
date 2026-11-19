@@ -153,6 +153,18 @@ public class CompetitionTeleOp extends OpMode {
     /** Coarse aim from odometry + learned goal position; vision only trims when available. */
     public static boolean USE_FIELD_AIM = true;
 
+    // ---- Field frame: where the robot is placed at init, in field inches/degrees ----
+    /** Blue loading-zone start. Set these to the real coordinates once measured. */
+    public static double START_X = 0;
+    public static double START_Y = 0;
+    public static double START_HEADING_DEG = 0;
+
+    /** Nudge the odometry pose toward the mapped tag range. Off until RATE is calibrated. */
+    public static boolean POSE_CORRECTION = false;
+    public static double POSE_CORRECTION_GAIN = 0.2;
+    public static double POSE_CORRECTION_MAX_IN = 0.5;
+    public static double POSE_CORRECTION_MIN_ERR_IN = 3;
+
     // ---- Odometry feed-forward: stop the robot's own motion moving the aim point ----
     public static boolean FF_ENABLED = true;
     /** Turret speed at full servo power, deg/s. Measure it; 90 is a placeholder. */
@@ -261,7 +273,8 @@ public class CompetitionTeleOp extends OpMode {
 
         try {
             follower = Constants.createFollower(hardwareMap);
-            follower.setStartingPose(new com.pedropathing.geometry.Pose(0, 0, 0));
+            follower.setStartingPose(new com.pedropathing.geometry.Pose(
+                    START_X, START_Y, Math.toRadians(START_HEADING_DEG)));
         } catch (Exception e) {
             follower = null;
         }
@@ -392,6 +405,7 @@ public class CompetitionTeleOp extends OpMode {
         updateTag();
 
         updateFeedForward();
+        correctPose();
 
         double aimRange = ShooterCalc.distanceFromArea(hiveTa);
 
@@ -407,7 +421,7 @@ public class CompetitionTeleOp extends OpMode {
                 // Odometry points the turret; the camera only trims when it can see the goal.
                 double p = fieldAim.update(follower != null ? follower.getPose() : new com.pedropathing.geometry.Pose(),
                         tx - AIM_OFFSET_DEG, aimRange, haveTag && freshTag(), tagId);
-                turretPower = fieldAim.hasGoal() && fieldAim.isAnchored()
+                turretPower = fieldAim.isAnchored() && fieldAim.hasTag(tagId)
                         ? p
                         : aim.update(tx - AIM_OFFSET_DEG, freshAim);
             } else if (freshAim) {
@@ -484,11 +498,9 @@ public class CompetitionTeleOp extends OpMode {
         telemetry.addData("shooter power", shooterPower);
         telemetry.addData("turret power", turretPower);
         telemetry.addData("aim state", aim.isSearching() ? "SEARCHING" : "TRACKING");
-        telemetry.addData("field aim", fieldAim.hasGoal()
-                ? String.format("goal %.0f,%.0f | %d sightings | %s | delta %.0f",
-                    fieldAim.goalX(), fieldAim.goalY(), fieldAim.sightingCount(),
-                    fieldAim.isAnchored() ? "anchored" : "not anchored", fieldAim.deltaDeg())
-                : "learning goal (" + fieldAim.sightingCount() + " sightings)");
+        telemetry.addData("field aim", String.format("%s | %d tags mapped | delta %.0f | start %.0f,%.0f",
+                fieldAim.isAnchored() ? "anchored" : "not anchored", TagMap.learnedCount(),
+                fieldAim.deltaDeg(), START_X, START_Y));
         telemetry.addData("odom ff", String.format("%.3f  (yaw %.0f deg/s)", ffPower, yawRateDeg));
         telemetry.addData("intake power", intakePower);
         telemetry.addData("drivetrain", follower == null ? "MISSING" : "ok");
@@ -505,6 +517,7 @@ public class CompetitionTeleOp extends OpMode {
         long nowMs = System.currentTimeMillis();
         if (nowMs - lastLogMs > 1000) {
             lastLogMs = nowMs;
+            fieldAim.logMap();
             android.util.Log.i("TELEOP_TELEM", String.format(
                     "mode=%s drive=%s follower=%s ff=%.3f yaw=%.0f rpm=%.0f/%.0f enc=%s speed=%.2f sticks=%.2f/%.2f/%.2f slew=%.2f/%.2f/%.2f tag=%d tx=%.1f range=%.1f shooter=%.2f ll=%s",
                     mode, driveAllowed, follower != null, ffPower, yawRateDeg, actualShooterRpm(), lastShooterTargetRpm, encoderFeedback, speedScale, forward, strafe, turnStick,
@@ -694,6 +707,32 @@ public class CompetitionTeleOp extends OpMode {
         if (!(shooterA instanceof DcMotorEx)) return 0;
         double ticksPerSec = ((DcMotorEx) shooterA).getVelocity();
         return ticksPerSec * 60.0 / SHOOTER_TICKS_PER_REV;
+    }
+
+    /**
+     * Pulls the odometry pose toward what the mapped tag range says. Range only: with no turret
+     * encoder we cannot make a bearing fix without corrupting the heading. Small, rate-limited,
+     * and off by default until the turret rate is calibrated.
+     */
+    private void correctPose() {
+        if (!POSE_CORRECTION || follower == null || !haveTag || !freshTag()) return;
+        if (tagId <= 0) return;
+        double[] t = TagMap.get(tagId);
+        double range = ShooterCalc.distanceFromArea(hiveTa);
+        if (t == null || range <= 0) return;
+
+        com.pedropathing.geometry.Pose p = follower.getPose();
+        double dx = t[0] - p.getX(), dy = t[1] - p.getY();
+        double predicted = Math.hypot(dx, dy);
+        double err = range - predicted;
+        if (Math.abs(err) < POSE_CORRECTION_MIN_ERR_IN) return;
+
+        double step = Math.max(-POSE_CORRECTION_MAX_IN, Math.min(POSE_CORRECTION_MAX_IN,
+                err * POSE_CORRECTION_GAIN));
+        follower.setPose(new com.pedropathing.geometry.Pose(
+                p.getX() + step * dx / predicted,
+                p.getY() + step * dy / predicted,
+                p.getHeading()));
     }
 
     /**
