@@ -33,14 +33,22 @@ public final class TurretAim {
     public static boolean LIMITS_ENABLED = true;
 
     // ---- Direction self-check ----
-    public static double PROBE_POWER = 0.22;
-    public static double PROBE_MS = 700;
+    /** Small, short, and pointed AT the tag: a blind nudge could lose it near the frame edge. */
+    public static double PROBE_POWER = 0.12;
+    public static double PROBE_MS = 250;
+
+    // ---- Fast zone: big errors get continuous power, not pulses ----
+    /** Errors beyond this are chased continuously; inside it, box nudges take over. */
+    public static double FAR_DEG = 10;
+    public static double FAR_KP = 0.06;          // power per degree of error
+    public static double FAR_MAX_POWER = 0.55;
 
     private double aimSign = 1;
     private double adapt = 1;
 
     private int probeState;                     // 0 waiting, 1 probing, 2 done
-    private double probeTx0;
+    private double probeErr0;
+    private double probeDir = 1;
     private long probeStartMs;
     private String probeResult = "not run";
 
@@ -84,6 +92,16 @@ public final class TurretAim {
         // Probe power must pass the travel guard too, or the first nudge is unbounded.
         if (probeState < 2) return limit(probe(errDeg, targetFresh, nowMs));
         if (!targetFresh) return 0;
+
+        // Far away: chase continuously, otherwise the turret cannot keep up with a fast robot.
+        double absErr = Math.abs(errDeg);
+        if (absErr > FAR_DEG) {
+            nudging = false;
+            settleStartMs = nowMs;
+            decayedThisSettle = false;
+            double power = clamp(FAR_KP * absErr, 0, FAR_MAX_POWER) * aimSign * Math.signum(errDeg);
+            return limit(power);
+        }
         return limit(boxStep(errDeg, nowMs));
     }
 
@@ -99,26 +117,32 @@ public final class TurretAim {
 
     // ---- internals ----
 
+    /**
+     * Pushes TOWARD the tag (direction of the error) for a short pulse, then checks whether the
+     * error shrank. That direction is safe by construction: worst case it is a small step in the
+     * right direction, never the 14-30 degree blind swing the old fixed-direction probe caused.
+     */
     private double probe(double errDeg, boolean targetFresh, long nowMs) {
         if (probeState == 0) {
             if (!targetFresh) return 0;
-            probeTx0 = errDeg;
+            probeErr0 = Math.abs(errDeg);
+            probeDir = errDeg >= 0 ? 1 : -1;
             probeStartMs = nowMs;
             probeState = 1;
-            return PROBE_POWER;
+            return PROBE_POWER * probeDir;
         }
-        if (nowMs - probeStartMs < PROBE_MS) return PROBE_POWER;
+        if (nowMs - probeStartMs < PROBE_MS) return PROBE_POWER * probeDir;
 
-        double delta = errDeg - probeTx0;
-        if (Math.abs(delta) < 0.5) {
+        double delta = Math.abs(errDeg) - probeErr0;    // negative = we got closer
+        if (Math.abs(delta) < 0.3) {
             aimSign = 1;
-            probeResult = String.format("NO MOVEMENT (d=%.2f) - camera may not be on the turret", delta);
-        } else if (delta > 0) {
-            aimSign = -1;
-            probeResult = String.format("sign -1 (d=%.2f)", delta);
+            probeResult = String.format("no measured movement (d=%.2f) - camera off the turret?", delta);
+        } else if (delta < 0) {
+            aimSign = 1;
+            probeResult = String.format("sign +1, moves toward (d=%.2f)", delta);
         } else {
-            aimSign = 1;
-            probeResult = String.format("sign +1 (d=%.2f)", delta);
+            aimSign = -1;
+            probeResult = String.format("sign -1, was inverted (d=%.2f)", delta);
         }
         probeState = 2;
         return 0;
