@@ -221,33 +221,7 @@ public class CompetitionTeleOp extends OpMode {
             intake.setMode(DcMotor.RunMode.RUN_USING_ENCODER);
         } catch (Exception ignored) { }
 
-        for (String name : LimelightAim.SHOOTER_NAMES) {
-            if (shooterA == null) {
-                try {
-                    DcMotor m = hardwareMap.get(DcMotor.class, name);
-                    if (m != null) {
-                        m.setMode(DcMotor.RunMode.RUN_USING_ENCODER);
-                        m.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.BRAKE);
-                        if (m instanceof DcMotorEx) {
-                            ((DcMotorEx) m).setVelocityPIDFCoefficients(SHOOTER_KP, SHOOTER_KI, SHOOTER_KD, SHOOTER_KF);
-                        }
-                        shooterA = m;
-                    }
-                } catch (Exception ignored) { }
-            } else if (shooterB == null) {
-                try {
-                    DcMotor m = hardwareMap.get(DcMotor.class, name);
-                    if (m != null) {
-                        m.setMode(DcMotor.RunMode.RUN_USING_ENCODER);
-                        m.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.BRAKE);
-                        if (m instanceof DcMotorEx) {
-                            ((DcMotorEx) m).setVelocityPIDFCoefficients(SHOOTER_KP, SHOOTER_KI, SHOOTER_KD, SHOOTER_KF);
-                        }
-                        shooterB = m;
-                    }
-                } catch (Exception ignored) { }
-            }
-        }
+        attachShooters();
 
         try {
             follower = Constants.createFollower(hardwareMap);
@@ -457,6 +431,7 @@ public class CompetitionTeleOp extends OpMode {
         telemetry.addData("wanted rpm", wantedRpm);
         telemetry.addData("shoot mode", SHOOT_MODE + (rangeReady ? "" : " (no range: calibrate DIST_K)"));
         telemetry.addData("flywheel rpm now", actualShooterRpm());
+        telemetry.addData("shooter motors", shooterNames());
         telemetry.addData("auto shoot (pad2 Y)", AUTO_SHOOT);
         telemetry.addData("DIST_K (dpad up/down)", ShooterCalc.DIST_K);
         telemetry.addData("dist K", ShooterCalc.DIST_K);
@@ -584,6 +559,46 @@ public class CompetitionTeleOp extends OpMode {
         if (turret == null || power == lastTurretPower) return;
         lastTurretPower = power;
         turret.setPower(power);
+    }
+
+    /**
+     * Finds the two flywheel motors. Names on this robot have already changed twice
+     * (turretShooter1/2 -> turretShootMotor1/2), so matching is by pattern, not by exact name:
+     * any drive motor whose config name contains "shoot" is a candidate, lowest name first.
+     */
+    private void attachShooters() {
+        java.util.TreeSet<String> candidates = new java.util.TreeSet<>();
+        for (String name : hardwareMap.getAllNames(DcMotor.class)) {
+            if (name.toLowerCase().contains("shoot")) candidates.add(name);
+        }
+        for (String name : LimelightAim.SHOOTER_NAMES) {
+            try {
+                if (hardwareMap.get(DcMotor.class, name) != null) candidates.add(name);
+            } catch (Exception ignored) { }   // absent names throw; that is expected
+        }
+
+        for (String name : candidates) {
+            DcMotor m;
+            try {
+                m = hardwareMap.get(DcMotor.class, name);
+            } catch (Exception e) {
+                continue;
+            }
+            if (m == null) continue;
+            m.setMode(DcMotor.RunMode.RUN_USING_ENCODER);
+            m.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.BRAKE);
+            if (m instanceof DcMotorEx) {
+                ((DcMotorEx) m).setVelocityPIDFCoefficients(SHOOTER_KP, SHOOTER_KI, SHOOTER_KD, SHOOTER_KF);
+            }
+            if (shooterA == null) shooterA = m;
+            else if (shooterB == null) { shooterB = m; break; }
+        }
+    }
+
+    /** Names of the motors that were actually attached, for telemetry. */
+    private String shooterNames() {
+        return (shooterA == null ? "none" : shooterA.getDeviceName())
+                + " / " + (shooterB == null ? "none" : shooterB.getDeviceName());
     }
 
     /** Measured flywheel speed, RPM. Zero when the motors are missing. */

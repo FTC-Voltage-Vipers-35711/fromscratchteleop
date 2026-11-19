@@ -20,21 +20,24 @@ public class ShooterTest extends OpMode {
 
     @Override
     public void init() {
-        for (String name : LimelightAim.SHOOTER_NAMES) {
-            if (a == null) {
-                try {
-                    a = hardwareMap.get(DcMotor.class, name);
-                    if (a != null) a.setMode(DcMotor.RunMode.RUN_USING_ENCODER);
-                } catch (Exception ignored) { }
-            } else if (b == null) {
-                try {
-                    b = hardwareMap.get(DcMotor.class, name);
-                    if (b != null) b.setMode(DcMotor.RunMode.RUN_USING_ENCODER);
-                } catch (Exception ignored) { }
-            }
+        java.util.TreeSet<String> candidates = new java.util.TreeSet<>();
+        for (String name : hardwareMap.getAllNames(DcMotor.class)) {
+            if (name.toLowerCase().contains("shoot")) candidates.add(name);
         }
-        telemetry.addData("shooter A", a == null ? "not found" : "found");
-        telemetry.addData("shooter B", b == null ? "not found" : "found");
+        for (String name : LimelightAim.SHOOTER_NAMES) {
+            try {
+                if (hardwareMap.get(DcMotor.class, name) != null) candidates.add(name);
+            } catch (Exception ignored) { }   // absent names throw; that is expected
+        }
+        for (String name : candidates) {
+            DcMotor m;
+            try { m = hardwareMap.get(DcMotor.class, name); } catch (Exception e) { continue; }
+            if (m == null) continue;
+            m.setMode(DcMotor.RunMode.RUN_USING_ENCODER);
+            if (a == null) a = m; else if (b == null) { b = m; break; }
+        }
+        telemetry.addData("shooter A", a == null ? "not found" : a.getDeviceName());
+        telemetry.addData("shooter B", b == null ? "not found" : b.getDeviceName());
         telemetry.update();
     }
 
