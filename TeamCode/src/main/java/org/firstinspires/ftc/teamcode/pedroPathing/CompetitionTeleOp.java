@@ -110,7 +110,7 @@ public class CompetitionTeleOp extends OpMode {
     public static boolean AIM_HIVE_MIDPOINT = true;
     /** Keep a hive tag's last angle this long when it leaves the frame. */
     /** Short on purpose: a 3 s old angle is useless on a turning robot. */
-    public static double TAG_MEMORY_MS = 250;
+    public static double TAG_MEMORY_MS = 600;
 
     /** goBILDA 5202 13.7:1: 28 CPR x 13.7. Change if the shooter gearing differs. */
     public static double SHOOTER_TICKS_PER_REV = 383.6;
@@ -143,9 +143,9 @@ public class CompetitionTeleOp extends OpMode {
 
     public static double TURRET_MANUAL_POWER = TurretAim.MANUAL_POWER;
     /** Lost-target sweep. */
-    public static double SEARCH_POWER = 0.12;
-    public static double SEARCH_SWEEP_MS = 1500;
-    public static double SEARCH_DELAY_MS = 600;
+    public static double SEARCH_POWER = 0.30;
+    public static double SEARCH_SWEEP_MS = 800;
+    public static double SEARCH_DELAY_MS = 500;
     /**
      * Camera-to-barrel angle. Aim until tx equals this instead of 0, so the CAMERA can be
      * mounted off to the side while the SHOOTER points where it should. 0 = camera is parallel
