@@ -119,6 +119,12 @@ public class CompetitionTeleOp extends OpMode {
     /** Sanity clamp so a bad range cannot command a silly speed. */
     public static double SHOOTER_MAX_RPM = 6000;
 
+    // ---- Flywheel velocity loop (REV hub defaults are too soft for a wheel) ----
+    public static double SHOOTER_KP = 12.0;
+    public static double SHOOTER_KI = 0.4;
+    public static double SHOOTER_KD = 0.0;
+    public static double SHOOTER_KF = 12.7;   // ~32767 / max ticks per second when tuned right
+
     /** Hands-off: when the turret is on the hive and a range exists, spin the flywheel alone. */
     public static boolean AUTO_SHOOT = true;
     /** Extra aim margin allowed before auto-shooting, degrees. */
@@ -222,6 +228,9 @@ public class CompetitionTeleOp extends OpMode {
                     if (m != null) {
                         m.setMode(DcMotor.RunMode.RUN_USING_ENCODER);
                         m.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.BRAKE);
+                        if (m instanceof DcMotorEx) {
+                            ((DcMotorEx) m).setVelocityPIDFCoefficients(SHOOTER_KP, SHOOTER_KI, SHOOTER_KD, SHOOTER_KF);
+                        }
                         shooterA = m;
                     }
                 } catch (Exception ignored) { }
@@ -231,6 +240,9 @@ public class CompetitionTeleOp extends OpMode {
                     if (m != null) {
                         m.setMode(DcMotor.RunMode.RUN_USING_ENCODER);
                         m.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.BRAKE);
+                        if (m instanceof DcMotorEx) {
+                            ((DcMotorEx) m).setVelocityPIDFCoefficients(SHOOTER_KP, SHOOTER_KI, SHOOTER_KD, SHOOTER_KF);
+                        }
                         shooterB = m;
                     }
                 } catch (Exception ignored) { }
@@ -444,6 +456,7 @@ public class CompetitionTeleOp extends OpMode {
         telemetry.addData("hive ta", hiveTa);
         telemetry.addData("wanted rpm", wantedRpm);
         telemetry.addData("shoot mode", SHOOT_MODE + (rangeReady ? "" : " (no range: calibrate DIST_K)"));
+        telemetry.addData("flywheel rpm now", actualShooterRpm());
         telemetry.addData("auto shoot (pad2 Y)", AUTO_SHOOT);
         telemetry.addData("DIST_K (dpad up/down)", ShooterCalc.DIST_K);
         telemetry.addData("dist K", ShooterCalc.DIST_K);
@@ -467,8 +480,8 @@ public class CompetitionTeleOp extends OpMode {
         if (nowMs - lastLogMs > 1000) {
             lastLogMs = nowMs;
             android.util.Log.i("TELEOP_TELEM", String.format(
-                    "mode=%s drive=%s follower=%s speed=%.2f sticks=%.2f/%.2f/%.2f slew=%.2f/%.2f/%.2f tag=%d tx=%.1f range=%.1f shooter=%.2f ll=%s",
-                    mode, driveAllowed, follower != null, speedScale, forward, strafe, turnStick,
+                    "mode=%s drive=%s follower=%s rpm=%.0f/%.0f speed=%.2f sticks=%.2f/%.2f/%.2f slew=%.2f/%.2f/%.2f tag=%d tx=%.1f range=%.1f shooter=%.2f ll=%s",
+                    mode, driveAllowed, follower != null, actualShooterRpm(), lastShooterTargetRpm, speedScale, forward, strafe, turnStick,
                     slewForward, slewStrafe, slewTurn, haveTag ? tagId : -1, tx, range, shooterPower,
                     limelight == null ? "noconfig" : (limelight.isConnected() ? "ok" : "unreachable")));
         }
@@ -571,6 +584,13 @@ public class CompetitionTeleOp extends OpMode {
         if (turret == null || power == lastTurretPower) return;
         lastTurretPower = power;
         turret.setPower(power);
+    }
+
+    /** Measured flywheel speed, RPM. Zero when the motors are missing. */
+    private double actualShooterRpm() {
+        if (!(shooterA instanceof DcMotorEx)) return 0;
+        double ticksPerSec = ((DcMotorEx) shooterA).getVelocity();
+        return ticksPerSec * 60.0 / SHOOTER_TICKS_PER_REV;
     }
 
     private void setShooterSpeed(double power, double rpm) {
