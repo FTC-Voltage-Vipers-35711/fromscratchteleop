@@ -41,9 +41,13 @@ public class ShooterTune extends OpMode {
     public static double MAX_POWER = 1.0;
     public static boolean VOLTAGE_COMP = true;
     public static double NOMINAL_VOLTAGE = 13.0;
+    /** Feeder: left trigger runs the intake, left bumper reverses it. */
+    public static double INTAKE_POWER = 1.0;
+    public static double TRIGGER_DEADBAND = 0.1;
 
     private Limelight3A limelight;
     private DcMotor shooterA, shooterB;
+    private DcMotor intake;
 
     private double power = 0.3;
     private double range = -1;
@@ -76,7 +80,17 @@ public class ShooterTune extends OpMode {
             else if (shooterB == null) { shooterB = m; break; }
         }
 
+        for (String name : hardwareMap.getAllNames(DcMotor.class)) {
+            if (name.toLowerCase().contains("intake")) {
+                try {
+                    intake = hardwareMap.get(DcMotor.class, name);
+                } catch (Exception ignored) { }
+                break;
+            }
+        }
+
         telemetry.addData("limelight", limelight == null ? "missing" : "ok");
+        telemetry.addData("feeder", intake == null ? "not found" : intake.getDeviceName());
         telemetry.addData("shooter", (shooterA == null ? "none" : shooterA.getDeviceName())
                 + " / " + (shooterB == null ? "none" : shooterB.getDeviceName()));
         telemetry.addData("hive tags", java.util.Arrays.toString(HIVE_TAGS));
@@ -117,12 +131,18 @@ public class ShooterTune extends OpMode {
         telemetry.addData("range in", range);
         telemetry.addData("hive ta", hiveTa);
         telemetry.addData("hive tags seen", tagCount);
+        double intakePower = 0;
+        if (gamepad1.left_bumper) intakePower = -0.6;
+        else if (gamepad1.left_trigger > TRIGGER_DEADBAND) intakePower = INTAKE_POWER * gamepad1.left_trigger;
+        if (intake != null) intake.setPower(intakePower);
+
+        telemetry.addData("feeder power", intakePower);
         telemetry.addData("set power", power);
         telemetry.addData("applied", applied);
         telemetry.addData("battery V / scaled", String.format("%.1f -> %.2f", batteryVoltage, scaled));
         telemetry.addData("rpm", rpm());
         telemetry.addData("dist K", ShooterCalc.DIST_K);
-        telemetry.addLine("trigger=spin  stick=power  A=record  bumper=reverse");
+        telemetry.addLine("RT=spin  LT=feed  LB=feed reverse  stick=power  A=record  RB=wheel reverse");
         telemetry.update();
     }
 
@@ -157,6 +177,7 @@ public class ShooterTune extends OpMode {
 
     @Override
     public void stop() {
+        if (intake != null) intake.setPower(0);
         if (shooterA != null) shooterA.setPower(0);
         if (shooterB != null) shooterB.setPower(0);
         if (limelight != null) limelight.stop();
