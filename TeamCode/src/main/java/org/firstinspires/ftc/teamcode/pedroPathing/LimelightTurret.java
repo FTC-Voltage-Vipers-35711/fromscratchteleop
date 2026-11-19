@@ -31,7 +31,7 @@ public class LimelightTurret extends OpMode {
     public static String LIMELIGHT_NAME = "limelight";
     public static int PIPELINE = 1;
     public enum Alliance { BLUE, RED }
-    public static Alliance ALLIANCE = Alliance.RED;      // red hive takes priority
+    public static Alliance ALLIANCE = Alliance.BLUE;     // blue loading zone start
     public static int[] BLUE_HIVE_TAGS = {38, 39};
     public static int[] RED_HIVE_TAGS = {30, 31, 32, 33, 34};
     public static int[] HIVE_TAGS = RED_HIVE_TAGS;
