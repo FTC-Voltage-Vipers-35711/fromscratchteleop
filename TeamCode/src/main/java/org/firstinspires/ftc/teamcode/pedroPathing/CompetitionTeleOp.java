@@ -96,9 +96,11 @@ public class CompetitionTeleOp extends OpMode {
         /** Limelight range -> ShooterCalc.TABLE (needs DIST_K + real rows). */
         RANGE_TABLE,
         /** Limelight range -> fixed-hood projectile estimate. Works with only DIST_K set. */
-        RANGE_BALLISTIC
+        RANGE_BALLISTIC,
+        /** Limelight range -> measured distance/power table. This is the one to trust. */
+        RANGE_POWER
     }
-    public static ShootMode SHOOT_MODE = ShootMode.RANGE_BALLISTIC;
+    public static ShootMode SHOOT_MODE = ShootMode.RANGE_POWER;
 
     /** Hive tags used for the distance and the aim midpoint. */
     public static int[] BLUE_HIVE_TAGS = {38, 39, 40, 41, 42, 43, 44, 45};   // blue 2026-11-18
@@ -435,16 +437,18 @@ public class CompetitionTeleOp extends OpMode {
 
         // ---- Shooter: distance from the hive tags decides the speed ----
         double range = ShooterCalc.distanceFromArea(hiveTa);
+        double tablePower = ShooterCalc.powerForDistance(range);
         double tableRpm = ShooterCalc.rpmForDistance(range);
         double ballisticRpm = ShooterCalc.rpmForDistanceBallistic(range);
         double wantedRpm = SHOOT_MODE == ShootMode.RANGE_TABLE ? tableRpm
                 : SHOOT_MODE == ShootMode.RANGE_BALLISTIC ? ballisticRpm : Double.NaN;
         if (!Double.isNaN(wantedRpm)) wantedRpm = clamp(wantedRpm, 0, SHOOTER_MAX_RPM);
+        boolean powerMode = SHOOT_MODE == ShootMode.RANGE_POWER;
 
         double trigger = Math.max(gamepad1.right_trigger, gamepad2.right_trigger);
         double shooterPower = 0;
         double targetRpm = 0;
-        boolean rangeReady = range > 0 && !Double.isNaN(wantedRpm);
+        boolean rangeReady = range > 0 && (powerMode ? !Double.isNaN(tablePower) : !Double.isNaN(wantedRpm));
 
         if (mechAllowed) {
             if (gamepad1.right_bumper || gamepad2.right_bumper) {
@@ -453,10 +457,13 @@ public class CompetitionTeleOp extends OpMode {
                     && range >= SHOOT_RANGE_MIN_IN && range <= SHOOT_RANGE_MAX_IN
                     && Math.abs(tx - AIM_OFFSET_DEG) <= TurretAim.DEADBAND_DEG + AUTO_SHOOT_AIM_MARGIN) {
                 // Hands-off shot: aimed at the hive, range known, so spin it.
-                targetRpm = wantedRpm;
+                if (powerMode) shooterPower = tablePower;
+                else targetRpm = wantedRpm;
             } else if (trigger > TRIGGER_DEADBAND) {
                 if (SHOOT_MODE == ShootMode.TRIGGER || !rangeReady) {
                     shooterPower = trigger;                 // no range yet: driver's thumb
+                } else if (powerMode) {
+                    shooterPower = tablePower;
                 } else {
                     targetRpm = wantedRpm;
                 }
@@ -488,6 +495,7 @@ public class CompetitionTeleOp extends OpMode {
         telemetry.addData("range in", range);
         telemetry.addData("hive ta", hiveTa);
         telemetry.addData("wanted rpm", wantedRpm);
+        telemetry.addData("wanted power (table)", tablePower);
         telemetry.addData("shoot mode", SHOOT_MODE + (rangeReady ? "" : " (no range: calibrate DIST_K)"));
         telemetry.addData("flywheel rpm now", actualShooterRpm());
         telemetry.addData("flywheel mode", encoderFeedback ? "closed loop" : "OPEN LOOP (no encoder feedback)");

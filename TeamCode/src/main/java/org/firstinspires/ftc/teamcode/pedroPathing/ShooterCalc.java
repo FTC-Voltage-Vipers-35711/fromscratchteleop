@@ -34,15 +34,32 @@ public final class ShooterCalc {
     public static double BALLISTIC_SCALE = 4.4;
 
     /**
-     * Measured shots from the real robot: { distance_in, flywheel_rpm }.
-     * Replace the placeholder rows with real data, sorted by distance.
+     * Measured shots from the real robot: { distance_in, flywheel_power 0..1 }.
+     * POWER, not RPM: the flywheel encoder reads zero on this robot, so power is what we can
+     * actually command and repeat. Fill from ShooterTune measurements, sorted by distance.
      */
     public static double[][] TABLE = {
-            {24, 3000},
-            {48, 3400},
-            {72, 3800},
-            {96, 4200},
+            {24, 0.45},
+            {48, 0.60},
+            {72, 0.75},
+            {96, 0.90},
     };
+
+    /** Flywheel power at a given distance from the measured table. NaN when unset. */
+    public static double powerForDistance(double distIn) {
+        if (TABLE == null || TABLE.length == 0 || distIn <= 0) return Double.NaN;
+        if (distIn <= TABLE[0][0]) return TABLE[0][1];
+        int last = TABLE.length - 1;
+        if (distIn >= TABLE[last][0]) return TABLE[last][1];
+        for (int i = 0; i < last; i++) {
+            double d0 = TABLE[i][0], d1 = TABLE[i + 1][0];
+            if (distIn >= d0 && distIn <= d1) {
+                double t = (distIn - d0) / (d1 - d0);
+                return TABLE[i][1] + t * (TABLE[i + 1][1] - TABLE[i][1]);
+            }
+        }
+        return TABLE[last][1];
+    }
 
     private ShooterCalc() {}
 
