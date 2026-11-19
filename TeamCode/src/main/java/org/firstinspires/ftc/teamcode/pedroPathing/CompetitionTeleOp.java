@@ -114,8 +114,10 @@ public class CompetitionTeleOp extends OpMode {
 
     /** goBILDA 5202 13.7:1: 28 CPR x 13.7. Change if the shooter gearing differs. */
     public static double SHOOTER_TICKS_PER_REV = 383.6;
-    /** Closed-loop flywheel speed instead of raw power. */
+    /** Closed-loop flywheel speed. Auto-disables when the encoders report nothing. */
     public static boolean SHOOTER_USE_ENCODER = true;
+    /** Fraction of full power the flywheel gets at SHOOTER_MAX_RPM (open-loop fallback). */
+    public static double SHOOTER_RPM_AT_FULL_POWER = 440;
     /** Sanity clamp so a bad range cannot command a silly speed. */
     public static double SHOOTER_MAX_RPM = 6000;
 
@@ -138,7 +140,6 @@ public class CompetitionTeleOp extends OpMode {
 
     public static double SHOOTER_REVERSE_POWER = -0.5;
     public static double SHOOT_FALLBACK_POWER = 0.6;   // used when no range is available
-    public static double SHOOTER_RPM_AT_FULL_POWER = 6000;
 
     public static double TURRET_MANUAL_POWER = TurretAim.MANUAL_POWER;
     /** Lost-target sweep. */
@@ -173,6 +174,9 @@ public class CompetitionTeleOp extends OpMode {
     private double slewForward, slewStrafe, slewTurn;
     private double headingIntegral;
     private double lastShooterTargetRpm;
+    /** False once we have commanded speed but measured none: encoders absent or unplugged. */
+    private boolean encoderFeedback = true;
+    private long rpmZeroSinceMs;
     private boolean lockActive;
     private double lockX, lockY;
 
@@ -405,6 +409,7 @@ public class CompetitionTeleOp extends OpMode {
             }
         }
         lastShooterTargetRpm = targetRpm;
+        updateEncoderHealth(targetRpm);
         setShooterSpeed(shooterPower, targetRpm);
 
         // ---- Intake ----
@@ -431,6 +436,7 @@ public class CompetitionTeleOp extends OpMode {
         telemetry.addData("wanted rpm", wantedRpm);
         telemetry.addData("shoot mode", SHOOT_MODE + (rangeReady ? "" : " (no range: calibrate DIST_K)"));
         telemetry.addData("flywheel rpm now", actualShooterRpm());
+        telemetry.addData("flywheel mode", encoderFeedback ? "closed loop" : "OPEN LOOP (no encoder feedback)");
         telemetry.addData("shooter motors", shooterNames());
         telemetry.addData("auto shoot (pad2 Y)", AUTO_SHOOT);
         telemetry.addData("DIST_K (dpad up/down)", ShooterCalc.DIST_K);
@@ -455,8 +461,8 @@ public class CompetitionTeleOp extends OpMode {
         if (nowMs - lastLogMs > 1000) {
             lastLogMs = nowMs;
             android.util.Log.i("TELEOP_TELEM", String.format(
-                    "mode=%s drive=%s follower=%s rpm=%.0f/%.0f speed=%.2f sticks=%.2f/%.2f/%.2f slew=%.2f/%.2f/%.2f tag=%d tx=%.1f range=%.1f shooter=%.2f ll=%s",
-                    mode, driveAllowed, follower != null, actualShooterRpm(), lastShooterTargetRpm, speedScale, forward, strafe, turnStick,
+                    "mode=%s drive=%s follower=%s rpm=%.0f/%.0f enc=%s speed=%.2f sticks=%.2f/%.2f/%.2f slew=%.2f/%.2f/%.2f tag=%d tx=%.1f range=%.1f shooter=%.2f ll=%s",
+                    mode, driveAllowed, follower != null, actualShooterRpm(), lastShooterTargetRpm, encoderFeedback, speedScale, forward, strafe, turnStick,
                     slewForward, slewStrafe, slewTurn, haveTag ? tagId : -1, tx, range, shooterPower,
                     limelight == null ? "noconfig" : (limelight.isConnected() ? "ok" : "unreachable")));
         }
@@ -601,6 +607,21 @@ public class CompetitionTeleOp extends OpMode {
                 + " / " + (shooterB == null ? "none" : shooterB.getDeviceName());
     }
 
+    /**
+     * If the wheel has been commanded for a second and still reads zero, the encoder is not
+     * feeding back. Velocity control would then saturate, so fall back to open-loop power.
+     */
+    private void updateEncoderHealth(double targetRpm) {
+        double measured = Math.abs(actualShooterRpm());
+        if (targetRpm > 200 && measured < 30) {
+            if (rpmZeroSinceMs == 0) rpmZeroSinceMs = System.currentTimeMillis();
+            else if (System.currentTimeMillis() - rpmZeroSinceMs > 1000) encoderFeedback = false;
+        } else {
+            rpmZeroSinceMs = 0;
+            if (measured > 100) encoderFeedback = true;
+        }
+    }
+
     /** Measured flywheel speed, RPM. Zero when the motors are missing. */
     private double actualShooterRpm() {
         if (!(shooterA instanceof DcMotorEx)) return 0;
@@ -617,7 +638,7 @@ public class CompetitionTeleOp extends OpMode {
         DcMotorEx a = shooterA instanceof DcMotorEx ? (DcMotorEx) shooterA : null;
         DcMotorEx b = shooterB instanceof DcMotorEx ? (DcMotorEx) shooterB : null;
 
-        if (rpm > 0 && SHOOTER_USE_ENCODER && a != null) {
+        if (rpm > 0 && SHOOTER_USE_ENCODER && encoderFeedback && a != null) {
             double ticksPerSec = rpm * SHOOTER_TICKS_PER_REV / 60.0;
             a.setVelocity(LimelightAim.SHOOTER_INVERT ? -ticksPerSec : ticksPerSec);
             if (b != null) {
@@ -626,6 +647,11 @@ public class CompetitionTeleOp extends OpMode {
                         : (LimelightAim.SHOOTER_INVERT ? -ticksPerSec : ticksPerSec));
             }
             return;
+        }
+        if (rpm > 0 && !encoderFeedback) {
+            // No usable encoder: drive power for the requested speed instead.
+            power = clamp(rpm / SHOOTER_RPM_AT_FULL_POWER, 0, 1);
+            p = LimelightAim.SHOOTER_INVERT ? -power : power;
         }
         if (shooterA != null) {
             if (power == 0 && shooterA instanceof DcMotorEx) {
