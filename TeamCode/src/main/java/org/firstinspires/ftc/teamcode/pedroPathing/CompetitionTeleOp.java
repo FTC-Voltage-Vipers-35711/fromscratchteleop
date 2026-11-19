@@ -150,6 +150,9 @@ public class CompetitionTeleOp extends OpMode {
     public static double SHOOT_FALLBACK_POWER = 0.6;   // used when no range is available
 
     public static double TURRET_MANUAL_POWER = TurretAim.MANUAL_POWER;
+    /** Coarse aim from odometry + learned goal position; vision only trims when available. */
+    public static boolean USE_FIELD_AIM = true;
+
     // ---- Odometry feed-forward: stop the robot's own motion moving the aim point ----
     public static boolean FF_ENABLED = true;
     /** Turret speed at full servo power, deg/s. Measure it; 90 is a placeholder. */
@@ -179,6 +182,7 @@ public class CompetitionTeleOp extends OpMode {
     private Limelight3A limelight;
     private Turret turret;
     private final TurretAim aim = new TurretAim();
+    private final FieldAim fieldAim = new FieldAim();
     private long sweepStartMs;
     private double searchDir = 1;
     private long lastFrameMs;
@@ -230,6 +234,7 @@ public class CompetitionTeleOp extends OpMode {
     @Override
     public void init() {
         HIVE_TAGS = ALLIANCE == Alliance.RED ? RED_HIVE_TAGS : BLUE_HIVE_TAGS;
+        fieldAim.reset();
         try {
             limelight = hardwareMap.get(Limelight3A.class, LIMELIGHT_NAME);
             limelight.pipelineSwitch(PIPELINE);
@@ -388,7 +393,9 @@ public class CompetitionTeleOp extends OpMode {
 
         updateFeedForward();
 
-        // ---- Turret: manual override, else box aim, else search sweep ----
+        double aimRange = ShooterCalc.distanceFromArea(hiveTa);
+
+        // ---- Turret: manual override, then field aim, then vision ----
         double turretPower = 0;
         if (mechAllowed) {
             boolean freshAim = haveTag && freshTag();
@@ -396,6 +403,13 @@ public class CompetitionTeleOp extends OpMode {
                 turretPower = aim.manual(-1);
             } else if (gamepad1.dpad_right || gamepad2.dpad_right) {
                 turretPower = aim.manual(1);
+            } else if (USE_FIELD_AIM) {
+                // Odometry points the turret; the camera only trims when it can see the goal.
+                double p = fieldAim.update(follower != null ? follower.getPose() : new com.pedropathing.geometry.Pose(),
+                        tx - AIM_OFFSET_DEG, aimRange, haveTag && freshTag());
+                turretPower = fieldAim.hasGoal() && fieldAim.isAnchored()
+                        ? p
+                        : aim.update(tx - AIM_OFFSET_DEG, freshAim);
             } else if (freshAim) {
                 turretPower = aim.update(tx - AIM_OFFSET_DEG, true);
             } else {
@@ -470,6 +484,11 @@ public class CompetitionTeleOp extends OpMode {
         telemetry.addData("shooter power", shooterPower);
         telemetry.addData("turret power", turretPower);
         telemetry.addData("aim state", aim.isSearching() ? "SEARCHING" : "TRACKING");
+        telemetry.addData("field aim", fieldAim.hasGoal()
+                ? String.format("goal %.0f,%.0f | %d sightings | %s | delta %.0f",
+                    fieldAim.goalX(), fieldAim.goalY(), fieldAim.sightingCount(),
+                    fieldAim.isAnchored() ? "anchored" : "not anchored", fieldAim.deltaDeg())
+                : "learning goal (" + fieldAim.sightingCount() + " sightings)");
         telemetry.addData("odom ff", String.format("%.3f  (yaw %.0f deg/s)", ffPower, yawRateDeg));
         telemetry.addData("intake power", intakePower);
         telemetry.addData("drivetrain", follower == null ? "MISSING" : "ok");
