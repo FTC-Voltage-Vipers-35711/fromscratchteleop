@@ -154,8 +154,13 @@ public class CompetitionTeleOp extends OpMode {
     public static double SHOOT_RANGE_MIN_IN = 15;
     public static double SHOOT_RANGE_MAX_IN = 160;
 
-    /** dpad up/down adjust DIST_K live; this is the step per press. */
-    public static double DIST_K_STEP = 5;
+    // ---- Live shot trim: dpad up = too short (more power), dpad down = too much ----
+    /** Small on purpose: this is the final fraction of a percent of a shot. */
+    public static double SHOT_POWER_TRIM_STEP = 0.004;
+    /** Holding the dpad repeats the trim at this rate (ms). */
+    public static double SHOT_TRIM_REPEAT_MS = 90;
+    /** Additive offset on top of the table power. Positive = more power = farther. */
+    public static double shotPowerTrim = 0;
 
     public static double SHOOTER_REVERSE_POWER = -0.5;
     public static double SHOOT_FALLBACK_POWER = 0.6;   // used when no range is available
@@ -226,6 +231,7 @@ public class CompetitionTeleOp extends OpMode {
     private double headingIntegral;
     private double lastShooterTargetRpm;
     private double batteryVoltage = 12.5;
+    private long lastTrimMs;
     /** False once we have commanded speed but measured none: encoders absent or unplugged. */
     private boolean encoderFeedback = true;
     private long rpmZeroSinceMs;
@@ -330,13 +336,20 @@ public class CompetitionTeleOp extends OpMode {
             mode = mode == Mode.SHOOT_ONLY ? Mode.NORMAL : Mode.SHOOT_ONLY;
         }
 
-        // ---- Live DIST_K tuning (dpad up/down) and auto-shoot toggle (gamepad2 Y) ----
-        if (gamepad1.dpadUpWasPressed() || gamepad2.dpadUpWasPressed()) {
-            ShooterCalc.DIST_K = Math.max(0, ShooterCalc.DIST_K + DIST_K_STEP);
+        // ---- Live shot trim (dpad up/down) and auto-shoot toggle (gamepad2 Y) ----
+        long trimNow = System.currentTimeMillis();
+        boolean upHeld = gamepad1.dpad_up || gamepad2.dpad_up;
+        boolean downHeld = gamepad1.dpad_down || gamepad2.dpad_down;
+        boolean upEdge = gamepad1.dpadUpWasPressed() || gamepad2.dpadUpWasPressed();
+        boolean downEdge = gamepad1.dpadDownWasPressed() || gamepad2.dpadDownWasPressed();
+        if (upEdge || (upHeld && trimNow - lastTrimMs > SHOT_TRIM_REPEAT_MS)) {
+            shotPowerTrim += SHOT_POWER_TRIM_STEP;
+            lastTrimMs = trimNow;
+        } else if (downEdge || (downHeld && trimNow - lastTrimMs > SHOT_TRIM_REPEAT_MS)) {
+            shotPowerTrim -= SHOT_POWER_TRIM_STEP;
+            lastTrimMs = trimNow;
         }
-        if (gamepad1.dpadDownWasPressed() || gamepad2.dpadDownWasPressed()) {
-            ShooterCalc.DIST_K = Math.max(0, ShooterCalc.DIST_K - DIST_K_STEP);
-        }
+        if (gamepad1.leftStickButtonWasPressed()) shotPowerTrim = 0;
         if (gamepad2.yWasPressed()) AUTO_SHOOT = !AUTO_SHOOT;
         if (gamepad1.leftStickButtonWasPressed() || gamepad2.leftStickButtonWasPressed()) aim.reset();
 
@@ -464,17 +477,16 @@ public class CompetitionTeleOp extends OpMode {
         if (mechAllowed) {
             if (gamepad1.right_bumper || gamepad2.right_bumper) {
                 shooterPower = SHOOTER_REVERSE_POWER;
-            } else if (AUTO_SHOOT && haveTag && freshTag() && rangeReady
-                    && range >= SHOOT_RANGE_MIN_IN && range <= SHOOT_RANGE_MAX_IN
-                    && Math.abs(tx - AIM_OFFSET_DEG) <= TurretAim.DEADBAND_DEG + AUTO_SHOOT_AIM_MARGIN) {
-                // Hands-off shot: aimed at the hive, range known, so spin it.
-                if (powerMode) shooterPower = tablePower;
+            } else if (AUTO_SHOOT && rangeReady
+                    && range >= SHOOT_RANGE_MIN_IN && range <= SHOOT_RANGE_MAX_IN) {
+                // Hands-off: the wheel spins as soon as the range is known; trim fine-tunes it.
+                if (powerMode) shooterPower = clamp(tablePower + shotPowerTrim, 0, 1);
                 else targetRpm = wantedRpm;
             } else if (trigger > TRIGGER_DEADBAND) {
                 if (SHOOT_MODE == ShootMode.TRIGGER || !rangeReady) {
                     shooterPower = trigger;                 // no range yet: driver's thumb
                 } else if (powerMode) {
-                    shooterPower = tablePower;
+                    shooterPower = clamp(tablePower + shotPowerTrim, 0, 1);
                 } else {
                     targetRpm = wantedRpm;
                 }
@@ -507,6 +519,7 @@ public class CompetitionTeleOp extends OpMode {
         telemetry.addData("hive ta", hiveTa);
         telemetry.addData("wanted rpm", wantedRpm);
         telemetry.addData("wanted power (table)", tablePower);
+        telemetry.addData("shot trim (dpad)", String.format("%+.3f -> %.3f", shotPowerTrim, clamp(tablePower + shotPowerTrim, 0, 1)));
         telemetry.addData("shoot mode", SHOOT_MODE + (rangeReady ? "" : " (no range: calibrate DIST_K)"));
         telemetry.addData("flywheel rpm now", actualShooterRpm());
         telemetry.addData("flywheel mode", encoderFeedback ? "closed loop" : "OPEN LOOP (no encoder feedback)");
