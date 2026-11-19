@@ -17,12 +17,16 @@ package org.firstinspires.ftc.teamcode.pedroPathing;
  */
 public final class TurretAim {
 
-    /** +1 if positive power turns the turret toward a positive tx error. Set once on the bench. */
-    public static double AIM_DIR = 1;
+    /**
+     * +1 if positive servo power reduces a positive tx error.
+     * Measured wrong on the robot 2026-11-18: with err=+24 and power=+0.45, tx never fell, so
+     * positive power moves the turret AWAY from the tag. Hence -1.
+     */
+    public static double AIM_DIR = -1;
 
     public static double KP = 0.050;          // power per degree of error
     public static double KD = 0.010;          // power per (degree/second)
-    public static double MAX_POWER = 0.45;
+    public static double MAX_POWER = 0.35;
     /** Inside this the turret stops. */
     public static double DEADBAND_DEG = 1.2;
     /** Maximum change of servo power per second: stops any step and any slam. */
@@ -33,7 +37,7 @@ public final class TurretAim {
     public static double MANUAL_POWER = 0.18;
 
     // Search sweep when the tag is gone.
-    public static double SEARCH_POWER = 0.25;
+    public static double SEARCH_POWER = 0.18;
     public static double SEARCH_DELAY_MS = 700;
     /** A sweep shorter than the FOV cannot find anything it did not already see. */
     public static double SEARCH_SWITCH_MS = 1600;
