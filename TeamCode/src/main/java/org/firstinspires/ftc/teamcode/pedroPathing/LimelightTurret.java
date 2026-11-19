@@ -35,8 +35,9 @@ public class LimelightTurret extends OpMode {
     public static int[] BLUE_HIVE_TAGS = {38, 39};
     public static int[] RED_HIVE_TAGS = {30, 31, 32, 33, 34};
     public static int[] HIVE_TAGS = RED_HIVE_TAGS;
-    /** If none of the alliance tags are visible, lock onto any AprilTag instead. */
     public static boolean LOCK_ANY_TAG = true;
+    /** Keep aiming at the chosen tag for this long after it leaves the frame, then take a new one. */
+    public static double LOCK_MS = 2000;
     /** Wait this long before falling back, so the aim cannot flip between hives. */
     public static double ANY_FALLBACK_MS = 1000;
     /** Point at the average angle of everything visible in the set. */
@@ -57,6 +58,8 @@ public class LimelightTurret extends OpMode {
     private double tx, ty, ta;
     private long lastSeenMs;
     private long lastAllianceSeenMs;
+    private int lockedId = -1;
+    private long lockedStampMs;
     private String tagList = "-";
 
     @Override
@@ -145,52 +148,40 @@ public class LimelightTurret extends OpMode {
         }
 
         StringBuilder ids = new StringBuilder();
-        double sumSet = 0, sumAny = 0;
-        int nSet = 0, nAny = 0;
-        double setTa = 0, anyTa = 0;
-        int anyId = -1;
+        LLResultTypes.FiducialResult best = null;
+        LLResultTypes.FiducialResult locked = null;
+        double bestTa = 0;
 
         for (LLResultTypes.FiducialResult t : tags) {
             if (ids.length() > 0) ids.append(',');
             ids.append(t.getFiducialId());
-
-            sumAny += t.getTargetXDegrees();
-            nAny++;
-            if (t.getTargetArea() > anyTa) {
-                anyTa = t.getTargetArea();
-                anyId = t.getFiducialId();
-            }
-
-            boolean inSet = false;
-            for (int id : HIVE_TAGS) if (t.getFiducialId() == id) inSet = true;
-            if (inSet) {
-                sumSet += t.getTargetXDegrees();
-                nSet++;
-                setTa = Math.max(setTa, t.getTargetArea());
+            if (t.getFiducialId() == lockedId) locked = t;
+            if (t.getTargetArea() > bestTa) {
+                bestTa = t.getTargetArea();
+                best = t;
             }
         }
         tagList = ids.toString();
 
-        double usedSum;
-        int usedN;
-        if (nSet > 0) {
-            lastAllianceSeenMs = System.currentTimeMillis();
-            usedSum = sumSet;
-            usedN = nSet;
-            ta = setTa;
-        } else if (LOCK_ANY_TAG && nAny > 0
-                && System.currentTimeMillis() - lastAllianceSeenMs > ANY_FALLBACK_MS) {
-            usedSum = sumAny;
-            usedN = nAny;
-            ta = anyTa;
+        // Lock onto one tag and stay on it; only take a new one when it has been gone a while.
+        long nowMs = System.currentTimeMillis();
+        LLResultTypes.FiducialResult chosen;
+        if (locked != null && nowMs - lockedStampMs < LOCK_MS) {
+            chosen = locked;
         } else {
+            chosen = best;
+            if (chosen != null) lockedId = chosen.getFiducialId();
+        }
+        if (chosen == null) {
             haveTag = false;
             return;
         }
+        if (chosen.getFiducialId() == lockedId) lockedStampMs = nowMs;
 
-        tx = AVERAGE_TAGS ? usedSum / usedN : usedSum;
-        ty = 0;
-        tagId = usedN > 1 ? -usedN : (nSet > 0 ? firstIdInSet(tags) : anyId);
+        tx = chosen.getTargetXDegrees();
+        ty = chosen.getTargetYDegrees();
+        ta = chosen.getTargetArea();
+        tagId = chosen.getFiducialId();
         lastSeenMs = System.currentTimeMillis();
         haveTag = true;
     }

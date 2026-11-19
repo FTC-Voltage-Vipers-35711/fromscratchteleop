@@ -109,8 +109,10 @@ public class CompetitionTeleOp extends OpMode {
     public static boolean LOCK_ANY_TAG = true;
     /** Wait this long with no alliance tag before falling back, so the aim cannot flip hives. */
     public static double ANY_FALLBACK_MS = 1000;
+    /** Keep aiming at the chosen tag this long after it leaves the frame. */
+    public static double LOCK_MS = 2000;
     /** Average every visible tag in the set, so the aim sits between them. */
-    public static boolean AIM_AVERAGE_TAGS = true;
+    public static boolean AIM_AVERAGE_TAGS = false;   // lock one tag; averaging flapped between hives
     public static int[] HIVE_TAGS = BLUE_HIVE_TAGS;
     /** Aim at the midpoint of the two hive tags instead of one of them. */
     public static boolean AIM_HIVE_MIDPOINT = true;    // average the visible hive tags
@@ -200,6 +202,8 @@ public class CompetitionTeleOp extends OpMode {
     /** Area of the biggest hive tag only, used for the shot distance. */
     private double hiveTa;
     private long lastAllianceSeenMs;
+    private int lockedId = -1;
+    private long lockedStampMs;
 
     // Per-hive-tag angle memory, so the midpoint does not jump when one tag leaves the frame.
     private final double[] hiveTxMem = {Double.NaN, Double.NaN};
@@ -376,12 +380,8 @@ public class CompetitionTeleOp extends OpMode {
                 turretPower = aim.manual(1);
             } else if (freshAim) {
                 turretPower = aim.update(tx - AIM_OFFSET_DEG, true);
-            } else if (System.currentTimeMillis() - lastFrameMs > SEARCH_DELAY_MS) {
-                if (System.currentTimeMillis() - sweepStartMs > SEARCH_SWEEP_MS) {
-                    searchDir = -searchDir;
-                    sweepStartMs = System.currentTimeMillis();
-                }
-                turretPower = aim.manual(searchDir);
+            } else {
+                turretPower = 0;          // no search: hold still until a tag comes back
             }
         }
         setTurretPower(turretPower);
@@ -506,6 +506,7 @@ public class CompetitionTeleOp extends OpMode {
             return;
         }
         LLResultTypes.FiducialResult best = null;
+        LLResultTypes.FiducialResult locked = null;
         hiveTa = 0;
         long nowMs = System.currentTimeMillis();
         double sumTx = 0;
@@ -517,6 +518,7 @@ public class CompetitionTeleOp extends OpMode {
             boolean inSet = false;
             for (int id : HIVE_TAGS) if (t.getFiducialId() == id) inSet = true;
 
+            if (t.getFiducialId() == lockedId) locked = t;
             if (inSet) {
                 hiveTa = Math.max(hiveTa, t.getTargetArea());
                 sumTx += t.getTargetXDegrees();
@@ -551,10 +553,20 @@ public class CompetitionTeleOp extends OpMode {
         }
 
         if (best == null) return;
-        tx = best.getTargetXDegrees();
-        ty = best.getTargetYDegrees();
-        ta = best.getTargetArea();
-        tagId = best.getFiducialId();
+
+        long nowLock = System.currentTimeMillis();
+        LLResultTypes.FiducialResult chosen = best;
+        if (locked != null && nowLock - lockedStampMs < LOCK_MS) {
+            chosen = locked;
+        } else {
+            lockedId = best.getFiducialId();
+        }
+        if (chosen.getFiducialId() == lockedId) lockedStampMs = nowLock;
+
+        tx = chosen.getTargetXDegrees();
+        ty = chosen.getTargetYDegrees();
+        ta = chosen.getTargetArea();
+        tagId = chosen.getFiducialId();
         lastSeenMs = nowMs;
         haveTag = true;
     }

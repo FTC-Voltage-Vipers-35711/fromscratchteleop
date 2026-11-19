@@ -24,27 +24,28 @@ public final class TurretAim {
      */
     public static double AIM_DIR = -1;
 
-    public static double KP = 0.050;          // power per degree of error
+    public static double KP = 0.030;          // power per degree of error
     public static double KD = 0.010;          // power per (degree/second)
-    public static double MAX_POWER = 0.35;
+    public static double MAX_POWER = 0.15;   // 0.35 browned out the hub's 5V rail (Limelight dropped)
     /** Inside this the turret stops. */
-    public static double DEADBAND_DEG = 1.2;
+    public static double DEADBAND_DEG = 2.5;
     /** Maximum change of servo power per second: stops any step and any slam. */
-    public static double SLEW_PER_SEC = 3.0;
+    public static double SLEW_PER_SEC = 1.5;
     /** Derivative filter weight on the previous value (higher = smoother). */
     public static double DERIV_FILTER = 0.6;
 
     public static double MANUAL_POWER = 0.18;
 
-    // Search sweep when the tag is gone.
-    public static double SEARCH_POWER = 0.18;
+    // Search sweep when the tag is gone. Off: blind sweeping was not finding anything.
+    public static boolean SEARCH_ENABLED = false;
+    public static double SEARCH_POWER = 0.10;
     public static double SEARCH_DELAY_MS = 700;
     /** A sweep shorter than the FOV cannot find anything it did not already see. */
     public static double SEARCH_SWITCH_MS = 1600;
     /** Keep commanding the last error this long between camera frames (vision is 20 Hz). */
     public static double MAX_HOLD_MS = 100;
     /** Continuous servos ignore very small commands; anything non-zero gets at least this. */
-    public static double MIN_POWER = 0.03;
+    public static double MIN_POWER = 0.02;
 
     // ---- Stall (mechanical stop) detection ----
     /** If the error has not improved by this much in STALL_MS, assume a stop and back off. */
@@ -106,7 +107,7 @@ public final class TurretAim {
 
         if (!fresh) {
             // Losing a frame for a moment is normal; only start hunting after a real gap.
-            if (lastFreshNs != 0 && (now - lastFreshNs) / 1e6 > SEARCH_DELAY_MS) {
+            if (SEARCH_ENABLED && lastFreshNs != 0 && (now - lastFreshNs) / 1e6 > SEARCH_DELAY_MS) {
                 if (!searching) {
                     searching = true;
                     searchSwitchNs = now;
