@@ -101,7 +101,7 @@ public class CompetitionTeleOp extends OpMode {
     public static ShootMode SHOOT_MODE = ShootMode.RANGE_BALLISTIC;
 
     /** Hive tags used for the distance and the aim midpoint. */
-    public static int[] BLUE_HIVE_TAGS = {39, 40};
+    public static int[] BLUE_HIVE_TAGS = {38, 39};   // verified on the robot 2026-11-18
     public static int[] RED_HIVE_TAGS = {};        // fill in when the red hive ids are known
     public enum Alliance { BLUE, RED }
     public static Alliance ALLIANCE = Alliance.BLUE;

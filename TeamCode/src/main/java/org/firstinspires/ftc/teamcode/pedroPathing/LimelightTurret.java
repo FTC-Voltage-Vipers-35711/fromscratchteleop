@@ -33,7 +33,7 @@ public class LimelightTurret extends OpMode {
     public static String LIMELIGHT_NAME = "limelight";
     public static int PIPELINE = 1;                 // pipe_fiducial
     /** Blue hive tags. Aim between them so the turret sits on the goal centre. */
-    public static int[] BLUE_HIVE_TAGS = {39, 40};
+    public static int[] BLUE_HIVE_TAGS = {38, 39};   // verified on the robot 2026-11-18
     /** Red hive tags, unused while ALLIANCE is BLUE. */
     public static int[] RED_HIVE_TAGS = {};
     public enum Alliance { BLUE, RED }
