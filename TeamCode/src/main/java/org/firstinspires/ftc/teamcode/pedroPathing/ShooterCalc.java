@@ -18,7 +18,7 @@ public final class ShooterCalc {
     public static final double G = 386.09;
 
     /** Calibration constant for d = DIST_K / sqrt(ta). 0 = not calibrated. */
-    public static double DIST_K = 3.40;   // calibrated 2026-11-18: tag at 24.0 in, ta=0.0200
+    public static double DIST_K = 3.67;   // calibrated 2026-11-18: tag at 48.0 in, ta=0.00586 (24 in point read low, tape to body)
 
     // ---- Fixed hood geometry ----
     /** Hood angle above horizontal, degrees. Measure once; it does not move. */
