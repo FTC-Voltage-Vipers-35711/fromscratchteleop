@@ -72,6 +72,64 @@ def check(results, status):
     return out
 
 
+def evaluate(host, seconds):
+    """Grade detection quality: how reliably each tag is seen, and how noisy its angle is.
+
+    Lighting problems show up as tags that appear in only part of the frames (flicker) or an
+    area that jumps around. A solid setup sees the same tag in >90% of frames with a stable ta.
+    """
+    counts = {}
+    areas = {}
+    angles = {}
+    frames = 0
+    t0 = time.time()
+    while time.time() - t0 < seconds:
+        try:
+            res = get(host, "/results")
+        except Exception as e:
+            print("poll failed: %s" % e)
+            time.sleep(0.2)
+            continue
+        frames += 1
+        for t in res.get("Fiducial", []) or []:
+            tid = int(t.get("fID", -1))
+            counts[tid] = counts.get(tid, 0) + 1
+            areas.setdefault(tid, []).append(t.get("ta", 0))
+            angles.setdefault(tid, []).append(t.get("tx", 0))
+        time.sleep(0.1)   # 10 Hz: the LL HTTP server stalls above ~20 Hz
+
+    try:
+        st = get(host, "/status", timeout=3.0)
+    except Exception:
+        st = {}
+    print("frames polled: %d over %.1f s   fps: %.1f   temp: %.1f C" %
+          (frames, seconds, st.get("fps", 0), st.get("temp", 0)))
+    print()
+    print("%-6s %-10s %-16s %-16s %s" % ("tag", "seen", "ta mean+-sd", "tx mean+-sd", "verdict"))
+    for tid in sorted(counts, key=lambda k: -counts[k]):
+        seen = 100.0 * counts[tid] / max(frames, 1)
+        a = areas[tid]
+        x = angles[tid]
+        am = sum(a) / len(a)
+        asd = (sum((v - am) ** 2 for v in a) / len(a)) ** 0.5
+        xm = sum(x) / len(x)
+        xsd = (sum((v - xm) ** 2 for v in x) / len(x)) ** 0.5
+        if seen < 60:
+            verdict = "FLICKER - raise exposure/gain or lower black level"
+        elif asd > am * 0.25:
+            verdict = "NOISY AREA - exposure too low or tag is at the frame edge"
+        elif xsd > 1.5:
+            verdict = "jumpy angle - motion blur or turret oscillation"
+        else:
+            verdict = "solid"
+        print("%-6d %-10s %-16s %-16s %s" %
+              (tid, "%.0f%%" % seen, "%.4f+-%.4f" % (am, asd), "%.1f+-%.1f" % (xm, xsd), verdict))
+
+    print()
+    print("definition of good: every tag you care about >90% of frames, ta sd < 10%, tx sd < 1 deg")
+    return 0
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--host", help="host:port, default autodetect (172.29.0.1:5807, limelight.local:5807)")
@@ -81,6 +139,8 @@ def main():
     ap.add_argument("--hz", type=float, default=10.0, help="poll rate")
     ap.add_argument("--calibrate", type=float, default=0,
                     help="known distance in inches to the biggest tag right now")
+    ap.add_argument("--evaluate", type=float, default=0, metavar="SECONDS",
+                    help="watch for N seconds and grade detection quality in this lighting")
     args = ap.parse_args()
 
     host = pick_host(args.host)
@@ -105,6 +165,9 @@ def main():
         print("distance scale K = %.3f   (distance_in = K / sqrt(ta))" % k)
         print("put DIST_K = %.3f in ll_debug.py to use it" % k)
         return 0
+
+    if args.evaluate:
+        return evaluate(host, args.evaluate)
 
     print("limelight: %s" % host)
     print("%-8s %-5s %-7s %-7s %-7s %-7s %s" %
