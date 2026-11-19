@@ -48,6 +48,8 @@ public final class FieldAim {
     private final double[] sy = new double[MAX_SIGHTINGS];
     private final double[] sd = new double[MAX_SIGHTINGS];
     private int sightingCount;
+    /** Sightings are only valid for the tag they came from; switching tags restarts the fit. */
+    private int goalTagId = Integer.MIN_VALUE;
 
     /** Turret angle relative to the robot. NaN until a sighting anchors it. */
     private double deltaDeg = Double.NaN;
@@ -116,9 +118,23 @@ public final class FieldAim {
      * @return servo power
      */
     public double update(Pose pose, double txDeg, double rangeIn, boolean tagFresh) {
+        return update(pose, txDeg, rangeIn, tagFresh, Integer.MIN_VALUE);
+    }
+
+    public double update(Pose pose, double txDeg, double rangeIn, boolean tagFresh, int tagId) {
         long now = System.nanoTime();
         double dt = lastNs == 0 ? 0.02 : Math.min((now - lastNs) / 1e9, 0.1);
         lastNs = now;
+
+        if (tagId != Integer.MIN_VALUE && tagId != goalTagId) {
+            // Different tag means a different structure: throw away the old fit.
+            goalTagId = tagId;
+            sightingCount = 0;
+            goalX = Double.NaN;
+            goalY = Double.NaN;
+            anchored = false;
+            deltaDeg = Double.NaN;
+        }
 
         if (tagFresh && rangeIn > MIN_RANGE_IN && rangeIn < MAX_RANGE_IN) {
             addSighting(pose, rangeIn);

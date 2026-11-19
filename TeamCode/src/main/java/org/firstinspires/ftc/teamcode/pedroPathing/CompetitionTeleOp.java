@@ -101,7 +101,7 @@ public class CompetitionTeleOp extends OpMode {
     public static ShootMode SHOOT_MODE = ShootMode.RANGE_BALLISTIC;
 
     /** Hive tags used for the distance and the aim midpoint. */
-    public static int[] BLUE_HIVE_TAGS = {38, 39};              // verified 2026-11-18
+    public static int[] BLUE_HIVE_TAGS = {38, 39, 40, 41, 42, 43, 44, 45};   // blue 2026-11-18
     public static int[] RED_HIVE_TAGS = {30, 31, 32, 33, 34};   // red hive, four tags plus one
     public enum Alliance { BLUE, RED }
     public static Alliance ALLIANCE = Alliance.BLUE;            // blue loading zone start
@@ -406,7 +406,7 @@ public class CompetitionTeleOp extends OpMode {
             } else if (USE_FIELD_AIM) {
                 // Odometry points the turret; the camera only trims when it can see the goal.
                 double p = fieldAim.update(follower != null ? follower.getPose() : new com.pedropathing.geometry.Pose(),
-                        tx - AIM_OFFSET_DEG, aimRange, haveTag && freshTag());
+                        tx - AIM_OFFSET_DEG, aimRange, haveTag && freshTag(), tagId);
                 turretPower = fieldAim.hasGoal() && fieldAim.isAnchored()
                         ? p
                         : aim.update(tx - AIM_OFFSET_DEG, freshAim);
