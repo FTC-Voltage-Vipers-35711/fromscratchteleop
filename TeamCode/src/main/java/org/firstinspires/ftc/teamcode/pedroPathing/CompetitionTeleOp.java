@@ -107,7 +107,7 @@ public class CompetitionTeleOp extends OpMode {
     public static Alliance ALLIANCE = Alliance.BLUE;
     public static int[] HIVE_TAGS = BLUE_HIVE_TAGS;
     /** Aim at the midpoint of the two hive tags instead of one of them. */
-    public static boolean AIM_HIVE_MIDPOINT = true;
+    public static boolean AIM_HIVE_MIDPOINT = false;   // one tag is stable; midpoint flapped with 2
     /** Keep a hive tag's last angle this long when it leaves the frame. */
     /** Short on purpose: a 3 s old angle is useless on a turning robot. */
     public static double TAG_MEMORY_MS = 600;
@@ -281,7 +281,7 @@ public class CompetitionTeleOp extends OpMode {
             ShooterCalc.DIST_K = Math.max(0, ShooterCalc.DIST_K - DIST_K_STEP);
         }
         if (gamepad2.yWasPressed()) AUTO_SHOOT = !AUTO_SHOOT;
-        if (gamepad1.leftStickButtonWasPressed() || gamepad2.leftStickButtonWasPressed()) aim.zeroAngle();
+        if (gamepad1.leftStickButtonWasPressed() || gamepad2.leftStickButtonWasPressed()) aim.reset();
 
         // ---- Speed paddles (drivetrain only) ----
         if (paddleRightPressed()) speedIndex = (speedIndex + 1) % SPEED_LEVELS.length;
@@ -368,7 +368,7 @@ public class CompetitionTeleOp extends OpMode {
             } else if (gamepad1.dpad_right || gamepad2.dpad_right) {
                 turretPower = aim.manual(1);
             } else if (freshAim) {
-                turretPower = aim.update(tx - AIM_OFFSET_DEG, true, System.currentTimeMillis());
+                turretPower = aim.update(tx - AIM_OFFSET_DEG, true);
             } else if (System.currentTimeMillis() - lastFrameMs > SEARCH_DELAY_MS) {
                 if (System.currentTimeMillis() - sweepStartMs > SEARCH_SWEEP_MS) {
                     searchDir = -searchDir;
@@ -397,7 +397,7 @@ public class CompetitionTeleOp extends OpMode {
                 shooterPower = SHOOTER_REVERSE_POWER;
             } else if (AUTO_SHOOT && haveTag && freshTag() && rangeReady
                     && range >= SHOOT_RANGE_MIN_IN && range <= SHOOT_RANGE_MAX_IN
-                    && Math.abs(tx - AIM_OFFSET_DEG) <= TurretAim.BOX_DEG + AUTO_SHOOT_AIM_MARGIN) {
+                    && Math.abs(tx - AIM_OFFSET_DEG) <= TurretAim.DEADBAND_DEG + AUTO_SHOOT_AIM_MARGIN) {
                 // Hands-off shot: aimed at the hive, range known, so spin it.
                 targetRpm = wantedRpm;
             } else if (trigger > TRIGGER_DEADBAND) {
@@ -443,8 +443,7 @@ public class CompetitionTeleOp extends OpMode {
         telemetry.addData("dist K", ShooterCalc.DIST_K);
         telemetry.addData("shooter power", shooterPower);
         telemetry.addData("turret power", turretPower);
-        telemetry.addData("aim gain / sign", aim.getAdapt() + " / " + aim.getAimSign());
-        telemetry.addData("turret angle est", aim.getAngleDeg());
+        telemetry.addData("aim state", aim.isSearching() ? "SEARCHING" : "TRACKING");
         telemetry.addData("intake power", intakePower);
         telemetry.addData("drivetrain", follower == null ? "MISSING" : "ok");
         // isConnected() is a local timestamp check; getStatus() is a blocking HTTP GET.
