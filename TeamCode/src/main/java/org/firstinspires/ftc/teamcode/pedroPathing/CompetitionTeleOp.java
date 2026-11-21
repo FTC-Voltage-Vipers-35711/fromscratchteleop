@@ -481,21 +481,27 @@ public class CompetitionTeleOp extends OpMode {
         double targetRpm = 0;
         boolean rangeReady = range > 0 && (powerMode ? !Double.isNaN(tablePower) : !Double.isNaN(wantedRpm));
 
+        boolean spinForward = false;
         if (mechAllowed) {
-            if (gamepad1.right_bumper || gamepad2.right_bumper) {
+            if (trigger > TRIGGER_DEADBAND) {
+                // Right TRIGGER reverses the flywheel now (clear a jam).
                 shooterPower = SHOOTER_REVERSE_POWER;
+            } else if (gamepad1.right_bumper || gamepad2.right_bumper) {
+                // Right BUMPER spins the shot direction.
+                spinForward = true;
             } else if (AUTO_SHOOT && rangeReady
                     && range >= SHOOT_RANGE_MIN_IN && range <= SHOOT_RANGE_MAX_IN) {
-                // Hands-off: the wheel spins as soon as the range is known; trim fine-tunes it.
-                if (powerMode) shooterPower = clamp(tablePower + shotPowerTrim, 0, 1);
-                else targetRpm = wantedRpm;
-            } else if (trigger > TRIGGER_DEADBAND) {
-                if (SHOOT_MODE == ShootMode.TRIGGER || !rangeReady) {
-                    shooterPower = trigger;                 // no range yet: driver's thumb
-                } else if (powerMode) {
+                // Hands-off: the wheel spins as soon as the range is known.
+                spinForward = true;
+            }
+
+            if (spinForward) {
+                if (powerMode) {
                     shooterPower = clamp(tablePower + shotPowerTrim, 0, 1);
-                } else {
+                } else if (!Double.isNaN(wantedRpm)) {
                     targetRpm = wantedRpm;
+                } else {
+                    shooterPower = SHOOT_FALLBACK_POWER;
                 }
             }
         }

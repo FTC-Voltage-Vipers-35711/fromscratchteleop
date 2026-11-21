@@ -105,10 +105,10 @@ public class ShooterTune extends OpMode {
         power = clamp(power, 0, MAX_POWER);
 
         double applied = 0;
-        if (gamepad1.right_bumper) {
-            applied = -0.5;
-        } else if (gamepad1.right_trigger > 0.1) {
-            applied = power;
+        if (gamepad1.right_trigger > 0.1) {
+            applied = -0.5;                      // trigger = reverse now
+        } else if (gamepad1.right_bumper) {
+            applied = power;                     // bumper = spin the shot way
         }
         try {
             if (hardwareMap.voltageSensor != null && hardwareMap.voltageSensor.iterator().hasNext()) {
@@ -142,7 +142,7 @@ public class ShooterTune extends OpMode {
         telemetry.addData("battery V / scaled", String.format("%.1f -> %.2f", batteryVoltage, scaled));
         telemetry.addData("rpm", rpm());
         telemetry.addData("dist K", ShooterCalc.DIST_K);
-        telemetry.addLine("RT=spin  LT=feed  LB=feed reverse  stick=power  A=record  RB=wheel reverse");
+        telemetry.addLine("RB=spin  LT=feed  LB=feed reverse  stick=power  A=record  RT=wheel reverse");
         telemetry.update();
     }
 
