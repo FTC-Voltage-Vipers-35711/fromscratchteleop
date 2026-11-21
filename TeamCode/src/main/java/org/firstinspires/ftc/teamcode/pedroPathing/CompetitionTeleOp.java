@@ -190,6 +190,13 @@ public class CompetitionTeleOp extends OpMode {   // engine only: RedTeleOp / Bl
     /** Ready signal: rumble the pad when the wheel is on speed, and when the turret is locked. */
     public static boolean READY_BEEPS = true;
     public static double TURRET_READY_DEG = 2.5;
+    /**
+     * Idle the wheel at the table rpm whenever the turret is locked on the hive, so pulling the
+     * trigger fires instantly instead of waiting for spin-up. Pad1 BACK toggles it per run.
+     */
+    public static boolean AUTO_SHOOT = true;
+    /** "Locked" for the idle spin: tx inside this band, degrees. */
+    public static double AUTO_SHOOT_LOCK_DEG = 8.0;
     /** Two tags in frame make the range jump; latch it when the shot starts so speed cannot change. */
 
     // ---- Live shot trim: dpad DOWN = too short (more power), dpad UP = too high (less) ----
@@ -435,6 +442,7 @@ public class CompetitionTeleOp extends OpMode {   // engine only: RedTeleOp / Bl
         }
         if (gamepad1.leftStickButtonWasPressed()) shotPowerTrim = 0;
         shotPowerTrim = clamp(shotPowerTrim, -SHOT_TRIM_MAX, SHOT_TRIM_MAX);
+        if (gamepad1.backWasPressed()) AUTO_SHOOT = !AUTO_SHOOT;
         if (gamepad1.leftStickButtonWasPressed()) {
             aim.reset();
             aim.zeroAngle();          // turret must be parked backwards when this is pressed
@@ -613,6 +621,9 @@ public class CompetitionTeleOp extends OpMode {   // engine only: RedTeleOp / Bl
             } else if (trigger > TRIGGER_DEADBAND) {
                 // Right TRIGGER shoots, at the table rpm for the measured range.
                 spinForward = true;
+            } else if (AUTO_SHOOT && rangeReady && turretOnHive()) {
+                // Hands-off: keep the wheel at the table rpm so a shot is instant.
+                spinForward = true;
             }
 
             if (spinForward) {
@@ -709,6 +720,7 @@ public class CompetitionTeleOp extends OpMode {   // engine only: RedTeleOp / Bl
         telemetry.addData("wheel rpm   (now)", "%.0f%s", wheelNow, wheelReady ? "   READY" : "");
         telemetry.addData("shot trim (dpad)", "%+.0f rpm  ->  %.0f", shotPowerTrim * SHOOTER_RPM_AT_FULL_POWER, wantedRpm);
         telemetry.addData("shot ready", (wheelReady && turretLocked()) ? "FIRE" : (wheelReady ? "wheel ready, turret not locked" : "spinning up"));
+        telemetry.addData("auto shoot (pad1 back)", (AUTO_SHOOT ? "ON  " : "OFF ") + (turretLocked() ? "(turret locked)" : "(waiting for lock)"));
         telemetry.addLine("==== TURRET ====");
         telemetry.addData("turret", "%s   angle %.0f / +/-%.0f%s",
                 turretLocked() ? "LOCKED" : (haveTag && freshTag() ? "TRACKING" : "NO TAG"),
@@ -919,6 +931,12 @@ public class CompetitionTeleOp extends OpMode {   // engine only: RedTeleOp / Bl
     private boolean turretLocked() {
         return haveTag && freshTag() && !aim.atLimit()
                 && Math.abs(tx - AIM_OFFSET_DEG) <= TURRET_READY_DEG;
+    }
+
+    /** Wider band used only to decide whether to keep the wheel spinning. */
+    private boolean turretOnHive() {
+        return haveTag && freshTag() && !aim.atLimit()
+                && Math.abs(tx - AIM_OFFSET_DEG) <= AUTO_SHOOT_LOCK_DEG;
     }
 
     private boolean freshTag() {
