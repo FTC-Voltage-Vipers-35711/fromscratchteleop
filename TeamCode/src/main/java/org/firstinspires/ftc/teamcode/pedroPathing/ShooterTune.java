@@ -53,6 +53,8 @@ public class ShooterTune extends OpMode {
     public static double RPM_FILTER = 0.15;
     /** "Settled" when the raw speed is within this many rpm of the smoothed value. */
     public static double SETTLED_RPM = 120;
+    /** How long a held speed stays usable for an A press after the wheel is released. */
+    public static long RPM_MEMORY_MS = 8000;
 
     private Limelight3A limelight;
     private DcMotor shooterA, shooterB, intake;
@@ -66,6 +68,9 @@ public class ShooterTune extends OpMode {
     private double nearestTx;
     private double nearestTy;
     private double smoothRpm;
+    /** Last speed the wheel actually held, so A still logs a number if pressed after release. */
+    private double lastSettledRpm;
+    private long lastSettledMs;
     private double batteryVoltage = 12.5;
     private long lastTrimMs, lastLogMs;
 
@@ -161,10 +166,20 @@ public class ShooterTune extends OpMode {
         if (applied == 0) smoothRpm = 0;                     // new spin starts clean
         else smoothRpm = smoothRpm <= 0 ? nowRpm : smoothRpm + RPM_FILTER * (nowRpm - smoothRpm);
         boolean settled = applied > 0.05 && Math.abs(nowRpm - smoothRpm) < SETTLED_RPM;
+        if (settled) {
+            lastSettledRpm = smoothRpm;
+            lastSettledMs = System.currentTimeMillis();
+        }
         if (gamepad1.aWasPressed()) {
+            // Pressed after letting go? Still log the speed it was holding a moment ago.
+            boolean recentlySpun = lastSettledRpm > 0
+                    && System.currentTimeMillis() - lastSettledMs < RPM_MEMORY_MS;
+            double loggedRpm = applied > 0.05 ? smoothRpm : (recentlySpun ? lastSettledRpm : 0);
+            String note = loggedRpm <= 0 ? "NO SPIN YET"
+                    : applied > 0.05 ? (settled ? "settled" : "spinning up")
+                    : String.format("wheel released %.1f s ago", (System.currentTimeMillis() - lastSettledMs) / 1000.0);
             Log.i("SHOOTER_TUNE", String.format("{%.0f, %.0f},  // tag=%d power=%.2f tags=%d V=%.1f %s",
-                    range, smoothRpm, nearestTagId, power, tagCount, batteryVoltage,
-                    settled ? "settled" : (applied > 0.05 ? "STILL SPINNING UP" : "wheel not spinning")));
+                    range, loggedRpm, nearestTagId, power, tagCount, batteryVoltage, note));
         }
 
         telemetry.addData("range in", "%.1f  (tag %d, tx %.1f, ty %.1f)", range, nearestTagId, nearestTx, nearestTy);
