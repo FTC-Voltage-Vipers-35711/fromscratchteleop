@@ -54,6 +54,12 @@ public class ShooterTest extends OpMode {
         telemetry.addData("SHOOTER_B_REVERSED", LimelightAim.SHOOTER_B_REVERSED);
         telemetry.addData("SHOOTER_INVERT", LimelightAim.SHOOTER_INVERT);
         telemetry.addData("command", power);
+        if (a instanceof com.qualcomm.robotcore.hardware.DcMotorEx) {
+            double motorRpm = ((com.qualcomm.robotcore.hardware.DcMotorEx) a).getVelocity() * 60.0
+                    / CompetitionTeleOp.SHOOTER_MOTOR_CPR;
+            telemetry.addData("motor rpm", "%.0f", motorRpm);
+            telemetry.addData("wheel rpm (x ratio)", "%.0f", motorRpm * CompetitionTeleOp.SHOOTER_WHEEL_PER_MOTOR);
+        }
         telemetry.update();
     }
 

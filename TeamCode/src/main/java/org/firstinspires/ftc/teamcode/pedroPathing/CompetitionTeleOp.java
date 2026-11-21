@@ -122,8 +122,15 @@ public class CompetitionTeleOp extends OpMode {
     /** Short on purpose: a 3 s old angle is useless on a turning robot. */
     public static double TAG_MEMORY_MS = 600;
 
-    /** goBILDA 5202 13.7:1: 28 CPR x 13.7. Change if the shooter gearing differs. */
-    public static double SHOOTER_TICKS_PER_REV = 383.6;
+    // ---- Flywheel encoder: goBILDA built-in, incremental, 28 CPR at the MOTOR shaft ----
+    /** Counts per revolution of the motor shaft (goBILDA built-in encoder). */
+    public static double SHOOTER_MOTOR_CPR = 28.0;
+    /**
+     * Motor revolutions per WHEEL revolution, i.e. motorPulleyTeeth / wheelPulleyTeeth.
+     * Measured as "2:3 or 4" -> 2/3 = 0.667 if the motor pulley is the smaller one.
+     * Set to 1.0 to ignore gearing and read motor RPM directly.
+     */
+    public static double SHOOTER_WHEEL_PER_MOTOR = 2.0 / 3.0;
     /** Closed-loop flywheel speed. Auto-disables when the encoders report nothing. */
     public static boolean SHOOTER_USE_ENCODER = true;
     /** Fraction of full power the flywheel gets at SHOOTER_MAX_RPM (open-loop fallback). */
@@ -521,7 +528,8 @@ public class CompetitionTeleOp extends OpMode {
         telemetry.addData("wanted power (table)", tablePower);
         telemetry.addData("shot trim (dpad)", String.format("%+.3f -> %.3f", shotPowerTrim, clamp(tablePower + shotPowerTrim, 0, 1)));
         telemetry.addData("shoot mode", SHOOT_MODE + (rangeReady ? "" : " (no range: calibrate DIST_K)"));
-        telemetry.addData("flywheel rpm now", actualShooterRpm());
+        telemetry.addData("flywheel rpm now", String.format("%.0f  (motor %.0f)",
+                actualShooterRpm(), actualShooterMotorRpm()));
         telemetry.addData("flywheel mode", encoderFeedback ? "closed loop" : "OPEN LOOP (no encoder feedback)");
         telemetry.addData("battery V", String.format("%.1f  (shot scaled from %.1f V)", batteryVoltage, SHOOTER_NOMINAL_VOLTAGE));
         telemetry.addData("shooter motors", shooterNames());
@@ -754,11 +762,20 @@ public class CompetitionTeleOp extends OpMode {
         } catch (Exception ignored) { }
     }
 
-    /** Measured flywheel speed, RPM. Zero when the motors are missing. */
+    /** Raw motor-shaft RPM, before the flywheel gearing. Sanity-check the ratio with this. */
+    private double actualShooterMotorRpm() {
+        if (!(shooterA instanceof DcMotorEx)) return 0;
+        return ((DcMotorEx) shooterA).getVelocity() * 60.0 / SHOOTER_MOTOR_CPR;
+    }
+
+    /**
+     * Measured WHEEL speed in RPM, from the motor encoder and the gearing.
+     * ticks/s -> motor rev/s (÷ CPR) -> wheel rev/s (× SHOOTER_WHEEL_PER_MOTOR) -> RPM.
+     */
     private double actualShooterRpm() {
         if (!(shooterA instanceof DcMotorEx)) return 0;
         double ticksPerSec = ((DcMotorEx) shooterA).getVelocity();
-        return ticksPerSec * 60.0 / SHOOTER_TICKS_PER_REV;
+        return ticksPerSec * 60.0 / SHOOTER_MOTOR_CPR * SHOOTER_WHEEL_PER_MOTOR;
     }
 
     /**
@@ -843,7 +860,9 @@ public class CompetitionTeleOp extends OpMode {
         DcMotorEx b = shooterB instanceof DcMotorEx ? (DcMotorEx) shooterB : null;
 
         if (rpm > 0 && SHOOTER_USE_ENCODER && encoderFeedback && a != null) {
-            double ticksPerSec = rpm * SHOOTER_TICKS_PER_REV / 60.0;
+            // wheel RPM -> motor RPM -> motor ticks/s
+            double motorRpm = rpm / Math.max(0.01, SHOOTER_WHEEL_PER_MOTOR);
+            double ticksPerSec = motorRpm * SHOOTER_MOTOR_CPR / 60.0;
             a.setVelocity(LimelightAim.SHOOTER_INVERT ? -ticksPerSec : ticksPerSec);
             if (b != null) {
                 b.setVelocity(LimelightAim.SHOOTER_B_REVERSED
