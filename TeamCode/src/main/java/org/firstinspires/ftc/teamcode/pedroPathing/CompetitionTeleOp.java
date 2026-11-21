@@ -383,7 +383,9 @@ public class CompetitionTeleOp extends OpMode {   // engine only: RedTeleOp / Bl
 
         boolean mechInput = gamepad1.right_trigger > TRIGGER_DEADBAND
                 || gamepad1.left_trigger > TRIGGER_DEADBAND
+                || gamepad2.left_trigger > TRIGGER_DEADBAND
                 || gamepad1.right_bumper || gamepad1.left_bumper
+                || gamepad2.left_bumper
                 || gamepad1.dpad_left || gamepad1.dpad_right;
         if (mechInput || lastShooterTargetRpm > 0) lastMechInputMs = System.currentTimeMillis();
         if (mode == Mode.SHOOT_ONLY && System.currentTimeMillis() - lastMechInputMs > SHOOT_ONLY_TIMEOUT_S * 1000) {
@@ -626,12 +628,13 @@ public class CompetitionTeleOp extends OpMode {   // engine only: RedTeleOp / Bl
         setShooterSpeed(shooterPower, targetRpm);
 
         // ---- Intake ----
-        boolean intakeForward = gamepad1.left_trigger > TRIGGER_DEADBAND;
-        boolean intakeReverse = gamepad1.left_bumper;
+        // Intake is deliberately available on BOTH pads: the driver can feed while moving.
+        boolean intakeForward = gamepad1.left_trigger > TRIGGER_DEADBAND || gamepad2.left_trigger > TRIGGER_DEADBAND;
+        boolean intakeReverse = gamepad1.left_bumper || gamepad2.left_bumper;
         double intakePower = 0;
         if (mechAllowed) {
             if (intakeReverse) intakePower = INTAKE_REVERSE_POWER;
-            else if (intakeForward) intakePower = INTAKE_POWER * gamepad1.left_trigger;
+            else if (intakeForward) intakePower = INTAKE_POWER * Math.max(gamepad1.left_trigger, gamepad2.left_trigger);
         }
 
         // ---- Jam protection: too much current for too long cuts the motor entirely ----
