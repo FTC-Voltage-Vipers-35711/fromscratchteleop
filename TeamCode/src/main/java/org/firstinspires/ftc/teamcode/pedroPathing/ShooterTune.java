@@ -24,7 +24,7 @@ import java.util.List;
  *   dpad up / down ....... power +/- TRIM_STEP
  *   left stick Y ......... coarse power
  *   X .................... load the table power for the current range (good starting point)
- *   Y .................... switch blue / red hive tags
+ *   Y .................... (unused)
  *   A .................... log the row: SHOOTER_TUNE {distance, power} rpm=..
  *
  * The distance comes from the hive tags through {@link ShooterCalc#distanceFromArea}. Fire, watch
@@ -37,8 +37,8 @@ public class ShooterTune extends OpMode {
 
     public static String LIMELIGHT_NAME = "limelight";
     public static int PIPELINE = 1;
-    /** Hive tags for the selected alliance; Y switches. */
-    public static int[] HIVE_TAGS = CompetitionTeleOp.BLUE_HIVE_TAGS;
+    /** Red hive tags only, for now. */
+    public static int[] HIVE_TAGS = CompetitionTeleOp.RED_HIVE_TAGS;
     public static double TRIM_STEP = 0.01;         // dpad
     public static double STICK_STEP = 0.004;       // power per loop at full stick
     public static double TRIM_REPEAT_MS = 90;
@@ -123,13 +123,6 @@ public class ShooterTune extends OpMode {
             double fromTable = ShooterCalc.powerForDistance(range);
             if (!Double.isNaN(fromTable)) power = clamp(fromTable, 0, MAX_POWER);
         }
-        if (gamepad1.yWasPressed()) {
-            HIVE_TAGS = java.util.Arrays.equals(HIVE_TAGS, CompetitionTeleOp.BLUE_HIVE_TAGS)
-                    ? CompetitionTeleOp.RED_HIVE_TAGS
-                    : CompetitionTeleOp.BLUE_HIVE_TAGS;
-            hiveTa = 0;                       // forget the old hive's area
-            range = -1;
-        }
 
         // ---- wheel ----
         applied = 0;
@@ -161,7 +154,7 @@ public class ShooterTune extends OpMode {
         telemetry.addData("feeder", "%.2f", feed);
         telemetry.addData("battery", "%.1f V -> %.2f", batteryVoltage, scaled);
         telemetry.addData("table power here", "%.2f", ShooterCalc.powerForDistance(range));
-        telemetry.addLine("RB=spin RT=reverse LT=feed LB=feed rev dpad=trim X=table Y=alliance A=log");
+        telemetry.addLine("RB=spin RT=reverse LT=feed LB=feed rev dpad=trim X=table A=log");
         telemetry.update();
 
         // Trace once a second so the calibration can be read from the laptop.
