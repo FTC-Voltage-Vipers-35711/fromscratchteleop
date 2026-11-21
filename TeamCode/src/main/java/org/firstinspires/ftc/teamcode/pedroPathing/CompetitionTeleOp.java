@@ -9,6 +9,7 @@ import com.qualcomm.robotcore.eventloop.opmode.OpMode;
 import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
 import com.qualcomm.robotcore.hardware.DcMotor;
 import com.qualcomm.robotcore.hardware.DcMotorEx;
+import org.firstinspires.ftc.robotcore.external.navigation.CurrentUnit;
 
 import java.util.List;
 
@@ -98,6 +99,14 @@ public class CompetitionTeleOp extends OpMode {
     // ---- Mechanisms ----
     public static String INTAKE_NAME = "intakeMotor";
     public static double INTAKE_POWER = 1.0;
+
+    // ---- Intake current protection ----
+    /** Amps that count as jammed. A free-running 5202 intake draws ~1-3 A; a jam spikes to 8+. */
+    public static double INTAKE_CURRENT_LIMIT_A = 6.0;
+    /** Must stay above the limit this long before tripping, so a startup spike does not count. */
+    public static double INTAKE_TRIP_HOLD_MS = 200;
+    /** After tripping, stay off this long even after the button is released. */
+    public static double INTAKE_TRIP_COOLDOWN_MS = 1500;
     public static double INTAKE_REVERSE_POWER = -1.0;
     public static double TRIGGER_DEADBAND = 0.15;
 
@@ -238,6 +247,10 @@ public class CompetitionTeleOp extends OpMode {
     private double yawRateDeg;
     private Follower follower;
     private DcMotor shooterA, shooterB, intake;
+    private DcMotorEx intakeEx;
+    private boolean intakeTripped;
+    private long intakeOverSinceMs, intakeTripMs;
+    private double intakeCurrentA;
 
     private Mode mode = Mode.NORMAL;
     private int speedIndex = SPEED_LEVELS.length - 1;   // start at full speed
@@ -306,6 +319,11 @@ public class CompetitionTeleOp extends OpMode {
         try {
             intake = hardwareMap.get(DcMotor.class, INTAKE_NAME);
             intake.setMode(DcMotor.RunMode.RUN_USING_ENCODER);
+            if (intake instanceof DcMotorEx) {
+                intakeEx = (DcMotorEx) intake;
+                // Hardware alert: the REV hub flags this in its own telemetry as well.
+                intakeEx.setCurrentAlert(INTAKE_CURRENT_LIMIT_A, CurrentUnit.AMPS);
+            }
         } catch (Exception ignored) { }
 
         attachShooters();
@@ -526,12 +544,39 @@ public class CompetitionTeleOp extends OpMode {
         setShooterSpeed(shooterPower, targetRpm);
 
         // ---- Intake ----
+        boolean intakeForward = gamepad1.left_trigger > TRIGGER_DEADBAND || gamepad2.left_trigger > TRIGGER_DEADBAND;
+        boolean intakeReverse = gamepad1.left_bumper || gamepad2.left_bumper;
         double intakePower = 0;
         if (mechAllowed) {
-            if (gamepad1.left_bumper || gamepad2.left_bumper) {
-                intakePower = INTAKE_REVERSE_POWER;
-            } else if (gamepad1.left_trigger > TRIGGER_DEADBAND || gamepad2.left_trigger > TRIGGER_DEADBAND) {
-                intakePower = INTAKE_POWER * Math.max(gamepad1.left_trigger, gamepad2.left_trigger);
+            if (intakeReverse) intakePower = INTAKE_REVERSE_POWER;
+            else if (intakeForward) intakePower = INTAKE_POWER * Math.max(gamepad1.left_trigger, gamepad2.left_trigger);
+        }
+
+        // ---- Jam protection: too much current for too long cuts the motor entirely ----
+        boolean overCurrent = false;
+        long intakeNow = System.currentTimeMillis();
+        if (intakeEx != null) {
+            try {
+                intakeCurrentA = intakeEx.getCurrent(CurrentUnit.AMPS);
+                overCurrent = intakeEx.isOverCurrent() || intakeCurrentA > INTAKE_CURRENT_LIMIT_A;
+            } catch (Exception ignored) { }
+        }
+        if (overCurrent) {
+            if (intakeOverSinceMs == 0) intakeOverSinceMs = intakeNow;
+            else if (!intakeTripped && intakeNow - intakeOverSinceMs > INTAKE_TRIP_HOLD_MS) {
+                intakeTripped = true;
+                intakeTripMs = intakeNow;
+            }
+        } else {
+            intakeOverSinceMs = 0;
+        }
+
+        if (intakeTripped) {
+            intakePower = 0;   // full stop, not a reduced power
+            boolean released = !intakeForward && !intakeReverse;
+            if (released && intakeNow - intakeTripMs > INTAKE_TRIP_COOLDOWN_MS) {
+                intakeTripped = false;
+                intakeOverSinceMs = 0;
             }
         }
         setIntakePower(intakePower);
@@ -567,6 +612,8 @@ public class CompetitionTeleOp extends OpMode {
                 fieldAim.deltaDeg(), START_X, START_Y));
         telemetry.addData("odom ff", String.format("%.3f  (yaw %.0f deg/s)", ffPower, yawRateDeg));
         telemetry.addData("intake power", intakePower);
+        telemetry.addData("intake current A", String.format("%.1f / %.1f limit%s", intakeCurrentA,
+                INTAKE_CURRENT_LIMIT_A, intakeTripped ? "  TRIPPED - release to reset" : ""));
         telemetry.addData("drivetrain", follower == null ? "MISSING" : "ok");
         // isConnected() is a local timestamp check; getStatus() is a blocking HTTP GET.
         boolean llUp = limelight != null && limelight.isConnected();
