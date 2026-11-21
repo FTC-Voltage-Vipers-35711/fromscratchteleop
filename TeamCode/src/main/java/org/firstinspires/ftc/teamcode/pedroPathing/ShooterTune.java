@@ -54,6 +54,7 @@ public class ShooterTune extends OpMode {
     private double hiveTa;
     private int tagCount;
     private double batteryVoltage = 12.5;
+    private long lastLogMs;
 
     @Override
     public void init() {
@@ -144,6 +145,14 @@ public class ShooterTune extends OpMode {
         telemetry.addData("dist K", ShooterCalc.DIST_K);
         telemetry.addLine("RB=spin  LT=feed  LB=feed reverse  stick=power  A=record  RT=wheel reverse");
         telemetry.update();
+
+        // Range/K trace once a second, so the laptop can read the calibration off logcat.
+        long nowMs = System.currentTimeMillis();
+        if (nowMs - lastLogMs > 1000) {
+            lastLogMs = nowMs;
+            Log.i("SHOOTER_RANGE", String.format("range=%.1f ta=%.5f tags=%d DIST_K=%.2f power=%.2f rpm=%.0f V=%.1f",
+                    range, hiveTa, tagCount, ShooterCalc.DIST_K, applied, rpm(), batteryVoltage));
+        }
     }
 
     private void readHive() {

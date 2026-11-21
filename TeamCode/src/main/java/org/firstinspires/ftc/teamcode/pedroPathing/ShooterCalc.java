@@ -1,5 +1,7 @@
 package org.firstinspires.ftc.teamcode.pedroPathing;
 
+import com.bylazar.configurables.annotations.Configurable;
+
 /**
  * Fixed-hood shooter math + an empirical distance -> flywheel table.
  *
@@ -11,7 +13,11 @@ package org.firstinspires.ftc.teamcode.pedroPathing;
  * Distance comes from the Limelight tag area: d = DIST_K / sqrt(ta). Get DIST_K by holding
  * a tag at a known distance and running
  *   python3 tools/ll_debug.py --calibrate <inches>
+ *
+ * {@code @Configurable}: DIST_K and the table are live-editable in Panels while the robot runs,
+ * so a tape-measure calibration does not need a rebuild.
  */
+@Configurable
 public final class ShooterCalc {
 
     /** in/s^2 */

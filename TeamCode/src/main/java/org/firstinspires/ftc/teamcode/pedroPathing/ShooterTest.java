@@ -17,6 +17,7 @@ public class ShooterTest extends OpMode {
 
     private DcMotor a, b;
     private double power = 0;
+    private long lastLogMs;
 
     @Override
     public void init() {
@@ -55,13 +56,28 @@ public class ShooterTest extends OpMode {
         telemetry.addData("SHOOTER_INVERT", LimelightAim.SHOOTER_INVERT);
         telemetry.addData("command", power);
         com.qualcomm.robotcore.hardware.DcMotor enc = b != null ? b : a;
+        double motorRpm = 0, wheelRpm = 0, ticksPerSec = 0;
         if (enc instanceof com.qualcomm.robotcore.hardware.DcMotorEx) {
-            double motorRpm = Math.abs(((com.qualcomm.robotcore.hardware.DcMotorEx) enc).getVelocity()) * 60.0
-                    / CompetitionTeleOp.SHOOTER_MOTOR_CPR;
+            ticksPerSec = Math.abs(((com.qualcomm.robotcore.hardware.DcMotorEx) enc).getVelocity());
+            motorRpm = ticksPerSec * 60.0 / CompetitionTeleOp.SHOOTER_MOTOR_CPR;
+            wheelRpm = motorRpm * CompetitionTeleOp.SHOOTER_WHEEL_PER_MOTOR;
             telemetry.addData("motor rpm", "%.0f", motorRpm);
-            telemetry.addData("wheel rpm (x ratio)", "%.0f", motorRpm * CompetitionTeleOp.SHOOTER_WHEEL_PER_MOTOR);
+            telemetry.addData("wheel rpm (x ratio)", "%.0f", wheelRpm);
         }
         telemetry.update();
+
+        // Log it too: the Driver Station shows telemetry, the laptop can only read logcat.
+        long nowMs = System.currentTimeMillis();
+        if (nowMs - lastLogMs > 1000) {
+            lastLogMs = nowMs;
+            android.util.Log.i("SHOOTER_TEST", String.format(
+                    "cmd=%.2f A=%s B=%s ticks=%.0f motor_rpm=%.0f wheel_rpm=%.0f cpr=%.0f ratio=%.3f inv=%s breV=%s V=%.1f",
+                    power, a == null ? "none" : String.format("%.2f", a.getPower()),
+                    b == null ? "none" : String.format("%.2f", b.getPower()),
+                    ticksPerSec, motorRpm, wheelRpm, CompetitionTeleOp.SHOOTER_MOTOR_CPR,
+                    CompetitionTeleOp.SHOOTER_WHEEL_PER_MOTOR, LimelightAim.SHOOTER_INVERT,
+                    LimelightAim.SHOOTER_B_REVERSED, hardwareMap.voltageSensor.iterator().next().getVoltage()));
+        }
     }
 
     @Override

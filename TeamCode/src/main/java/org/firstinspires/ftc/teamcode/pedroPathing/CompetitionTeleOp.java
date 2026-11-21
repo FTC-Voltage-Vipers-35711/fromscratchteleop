@@ -648,7 +648,7 @@ public class CompetitionTeleOp extends OpMode {
         telemetry.addData("battery V", String.format("%.1f  (shot scaled from %.1f V)", batteryVoltage, SHOOTER_NOMINAL_VOLTAGE));
         telemetry.addData("shooter motors", shooterNames());
         telemetry.addData("auto shoot (pad2 Y)", AUTO_SHOOT);
-        telemetry.addData("DIST_K (dpad up/down)", ShooterCalc.DIST_K);
+        telemetry.addData("DIST_K", ShooterCalc.DIST_K);
         telemetry.addData("dist K", ShooterCalc.DIST_K);
         telemetry.addData("shooter power", shooterPower);
         telemetry.addData("turret power", turretPower);
