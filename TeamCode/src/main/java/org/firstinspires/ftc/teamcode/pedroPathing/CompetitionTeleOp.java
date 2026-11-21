@@ -62,6 +62,17 @@ public class CompetitionTeleOp extends OpMode {
 
     /** Hard ceiling on drivetrain power, on top of the paddle level. Belts slip near 100%. */
     public static double MAX_DRIVE_POWER = 0.90;
+
+    // ---- Exponential throttle ramp: hold the stick and power climbs 0.1 -> 0.8 over 6 s ----
+    public static boolean EXP_RAMP_ENABLED = true;
+    /** Where the ramp starts, as a fraction of the driver's stick. */
+    public static double RAMP_START = 0.10;
+    /** Where the ramp tops out. */
+    public static double RAMP_END = 0.80;
+    /** Seconds to go from RAMP_START to RAMP_END. */
+    public static double RAMP_TIME_S = 6.0;
+    /** Sticks idle this long resets the ramp. */
+    public static double RAMP_RESET_MS = 300;
     public static double HEADING_KP = 0.8;
     public static double HEADING_KD = 0.15;
     public static double HEADING_MAX_POWER = 0.55;
@@ -239,6 +250,9 @@ public class CompetitionTeleOp extends OpMode {
     private double lastShooterTargetRpm;
     private double batteryVoltage = 12.5;
     private long lastTrimMs;
+    private long rampStartMs;
+    private long rampIdleSinceMs;
+    private double rampScale = 1;
     /** False once we have commanded speed but measured none: encoders absent or unplugged. */
     private boolean encoderFeedback = true;
     private long rpmZeroSinceMs;
@@ -370,9 +384,11 @@ public class CompetitionTeleOp extends OpMode {
         double heading = follower != null ? follower.getPose().getHeading() : 0;
 
         // ---- Drive ----
-        double forward = driveAllowed ? deadband(pick(-gamepad1.left_stick_y, -gamepad2.left_stick_y)) * speedScale : 0;
-        double strafe = driveAllowed ? deadband(pick(-gamepad1.left_stick_x, -gamepad2.left_stick_x)) * speedScale : 0;
-        double turnStick = driveAllowed ? deadband(pick(-gamepad1.right_stick_x, -gamepad2.right_stick_x)) * speedScale : 0;
+        updateExpRamp(driveAllowed);
+        double driveScale = speedScale * rampScale;
+        double forward = driveAllowed ? deadband(pick(-gamepad1.left_stick_y, -gamepad2.left_stick_y)) * driveScale : 0;
+        double strafe = driveAllowed ? deadband(pick(-gamepad1.left_stick_x, -gamepad2.left_stick_x)) * driveScale : 0;
+        double turnStick = driveAllowed ? deadband(pick(-gamepad1.right_stick_x, -gamepad2.right_stick_x)) * driveScale : 0;
 
         // Rate is updated every loop: leaving it stale made the D term kick on release.
         double rawRateAll = wrapPi(heading - prevHeading) / Math.max(dt, 1e-3);
@@ -524,6 +540,7 @@ public class CompetitionTeleOp extends OpMode {
         telemetry.addLine("---- DRIVE ----");
         telemetry.addData("mode", mode);
         telemetry.addData("speed level %", Math.round(speedScale * 100));
+        telemetry.addData("throttle ramp", String.format("%.2f -> %.2f over %.0f s", rampScale, RAMP_END, RAMP_TIME_S));
         telemetry.addData("heading error deg", Math.toDegrees(headingError));
         telemetry.addLine("---- MECH ----");
         telemetry.addData("tag id", haveTag ? (tagId < 0 ? "midpoint x" + (-tagId) : tagId) : -1);
@@ -826,6 +843,45 @@ public class CompetitionTeleOp extends OpMode {
      * the turret must rotate the same amount the other way to hold the aim point in the field.
      * Sideways travel does the same at a rate of v_right / range.
      */
+    /**
+     * Exponential throttle: while the driver holds a stick, the allowed power grows from
+     * RAMP_START to RAMP_END over RAMP_TIME_S, following RAMP_START * (RAMP_END/RAMP_START)^(t/T).
+     * That is a true exponential (equal ratios per second) and it lands exactly on RAMP_END at
+     * RAMP_TIME_S. Releasing the sticks for RAMP_RESET_MS starts it over.
+     */
+    private void updateExpRamp(boolean driveAllowed) {
+        long now = System.currentTimeMillis();
+        boolean moving = driveAllowed && (Math.abs(gamepad1.left_stick_y) > 0.06
+                || Math.abs(gamepad1.left_stick_x) > 0.06
+                || Math.abs(gamepad1.right_stick_x) > 0.06
+                || Math.abs(gamepad2.left_stick_y) > 0.06
+                || Math.abs(gamepad2.left_stick_x) > 0.06
+                || Math.abs(gamepad2.right_stick_x) > 0.06);
+
+        if (!EXP_RAMP_ENABLED) {
+            rampScale = 1;
+            return;
+        }
+        if (!moving) {
+            if (rampIdleSinceMs == 0) rampIdleSinceMs = now;
+            if (now - rampIdleSinceMs > RAMP_RESET_MS) {
+                rampStartMs = 0;
+                rampScale = RAMP_START;
+            }
+            return;
+        }
+        rampIdleSinceMs = 0;
+        if (rampStartMs == 0) {
+            rampStartMs = now;
+            rampScale = RAMP_START;
+            return;
+        }
+
+        double t = (now - rampStartMs) / 1000.0;
+        double ratio = Math.pow(RAMP_END / RAMP_START, Math.min(t, RAMP_TIME_S) / RAMP_TIME_S);
+        rampScale = Math.min(RAMP_END, RAMP_START * ratio);
+    }
+
     private void updateFeedForward() {
         ffPower = 0;
         if (follower == null) {
