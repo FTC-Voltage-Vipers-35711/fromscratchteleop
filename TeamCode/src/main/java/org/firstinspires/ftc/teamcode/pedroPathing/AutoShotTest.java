@@ -71,6 +71,8 @@ public class AutoShotTest extends OpMode {
     public static double FEED_POWER = 1.0;
     public static double REVERSE_FEED_POWER = -0.6;
     public static double TRIGGER_DEADBAND = 0.15;
+    /** Feeding still works without the wheel on speed, for clearing a jam / testing the feeder. */
+    public static boolean REVERSE_FEED_ALLOWED_ANYTIME = true;
 
     // ---- Ready signals ----
     /** Wheel counts as on speed within this many rpm of the table number. */
@@ -100,7 +102,7 @@ public class AutoShotTest extends OpMode {
     private double batteryVoltage = 12.5;
     private long lastLogMs;
 
-    private boolean wheelReady, turretReady;
+    private boolean wheelReady, turretReady, feedBlockedLogged;
     private double trimRpm;
     private boolean wheelBeeped, turretBeeped;
     private long spinupStartMs, lastSpinupMs;
@@ -234,9 +236,18 @@ public class AutoShotTest extends OpMode {
         }
 
         // ---- feeder ----
+        boolean wheelOnSpeed = !Double.isNaN(wantedRpm) && wheelRpm > 500
+                && Math.abs(wheelRpm - wantedRpm) <= READY_RPM;
+        boolean feedReady = REVERSE_FEED_ALLOWED_ANYTIME || wheelOnSpeed || gamepad1.left_bumper;
         double feed = 0;
         if (gamepad1.left_bumper) feed = REVERSE_FEED_POWER;
-        else if (gamepad1.left_trigger > TRIGGER_DEADBAND) feed = FEED_POWER * gamepad1.left_trigger;
+        else if (gamepad1.left_trigger > TRIGGER_DEADBAND && feedReady) feed = FEED_POWER * gamepad1.left_trigger;
+        else if (gamepad1.left_trigger > TRIGGER_DEADBAND && !feedBlockedLogged) {
+            feedBlockedLogged = true;
+            android.util.Log.i("AUTOSHOT", String.format("FEED BLOCKED wheel=%.0f want=%.0f (needs +-%.0f)",
+                    wheelRpm, wantedRpm, READY_RPM));
+        }
+        if (gamepad1.left_trigger <= TRIGGER_DEADBAND) feedBlockedLogged = false;
         if (intake != null) intake.setPower(feed);
 
         // ---- telemetry ----

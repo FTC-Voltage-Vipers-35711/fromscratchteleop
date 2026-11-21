@@ -71,7 +71,7 @@ public class CompetitionTeleOp extends OpMode {   // engine only: RedTeleOp / Bl
     // ---- Exponential throttle ramp: hold the stick and power climbs 0.1 -> 0.8 over 6 s ----
     public static boolean EXP_RAMP_ENABLED = true;    // throttle builds 0.10 -> 0.80 over RAMP_TIME_S
     /** Where the ramp starts, as a fraction of the driver's stick. */
-    public static double RAMP_START = 0.10;
+    public static double RAMP_START = 0.05;   // starts very soft, still reaches 0.80 at RAMP_TIME_S
     /** Where the ramp tops out. */
     public static double RAMP_END = 0.80;
     /** Seconds to go from RAMP_START to RAMP_END. */
@@ -185,8 +185,13 @@ public class CompetitionTeleOp extends OpMode {   // engine only: RedTeleOp / Bl
 
     /** Keep the turret still inside this error band while the shot button is held (vibration noise). */
     public static double SHOT_HOLD_DEG = 6.0;
-    /** Telemetry "READY" band for the wheel, rpm. */
+    /** "READY" band for the wheel, rpm. Also the band the FEEDER is gated on. */
     public static double SHOT_READY_RPM = 120;
+    /**
+     * Never feed unless the wheel is inside SHOT_READY_RPM of the table rpm. Feeding early is a
+     * guaranteed miss: the disc leaves at whatever speed the wheel happens to be at.
+     */
+    public static boolean FEED_REQUIRES_READY = true;
     /** Ready signal: rumble the pad when the wheel is on speed, and when the turret is locked. */
     public static boolean READY_BEEPS = true;
     public static double TURRET_READY_DEG = 2.5;
@@ -310,7 +315,7 @@ public class CompetitionTeleOp extends OpMode {   // engine only: RedTeleOp / Bl
     // Mechanism state (only write when it changes)
     private double lastTurretPower = Double.NaN, lastShooterPower = Double.NaN, lastIntakePower = Double.NaN;
     private boolean shotLatched;
-    private boolean wheelBeeped, turretBeeped;
+    private boolean wheelBeeped, turretBeeped, feedBlockLogged, lastShotHeld, lastFeedOn, lastLocked;
     private android.media.ToneGenerator tone;
     private double shotLatchPower, shotLatchRpm, shotLatchTrim = Double.NaN;
 
@@ -677,11 +682,21 @@ public class CompetitionTeleOp extends OpMode {   // engine only: RedTeleOp / Bl
         // Intake is deliberately available on BOTH pads: the driver can feed while moving.
         boolean intakeForward = gamepad1.left_trigger > TRIGGER_DEADBAND || gamepad2.left_trigger > TRIGGER_DEADBAND;
         boolean intakeReverse = gamepad1.left_bumper || gamepad2.left_bumper;
+        boolean wheelOnSpeedNow = lastShooterTargetRpm > 0
+                && Math.abs(actualShooterRpm() - lastShooterTargetRpm) <= SHOT_READY_RPM;
+        // Feeding is refused until the wheel is on speed; reverse always allowed.
+        boolean feedReady = !FEED_REQUIRES_READY || wheelOnSpeedNow;
         double intakePower = 0;
         if (mechAllowed) {
             if (intakeReverse) intakePower = INTAKE_REVERSE_POWER;
-            else if (intakeForward) intakePower = INTAKE_POWER * Math.max(gamepad1.left_trigger, gamepad2.left_trigger);
+            else if (intakeForward && feedReady) intakePower = INTAKE_POWER * Math.max(gamepad1.left_trigger, gamepad2.left_trigger);
         }
+        if (intakeForward && !intakeReverse && !feedReady && !feedBlockLogged) {
+            feedBlockLogged = true;
+            android.util.Log.i("SHOT_EVENT", String.format("FEED BLOCKED wheel=%.0f target=%.0f (needs +-%.0f)",
+                    actualShooterRpm(), lastShooterTargetRpm, SHOT_READY_RPM));
+        }
+        if (!intakeForward) feedBlockLogged = false;
 
         // ---- Jam protection: too much current for too long cuts the motor entirely ----
         boolean overCurrent = false;
@@ -755,7 +770,8 @@ public class CompetitionTeleOp extends OpMode {   // engine only: RedTeleOp / Bl
                 fieldAim.isAnchored() ? "anchored" : "not anchored", TagMap.learnedCount(),
                 fieldAim.deltaDeg(), START_X, START_Y));
         telemetry.addData("odom ff", String.format("%.3f  (yaw %.0f deg/s)", ffPower, yawRateDeg));
-        telemetry.addData("intake power", intakePower);
+        telemetry.addData("intake power", "%.2f%s", intakePower,
+                (intakeForward && !intakeReverse && !feedReady) ? "   BLOCKED: wheel not on speed" : "");
         telemetry.addData("intake current A", String.format("%.1f / %.1f limit%s", intakeCurrentA,
                 INTAKE_CURRENT_LIMIT_A, intakeTripped ? "  TRIPPED - release to reset" : ""));
         telemetry.addData("drivetrain", follower == null ? "MISSING" : "ok");
@@ -778,6 +794,33 @@ public class CompetitionTeleOp extends OpMode {   // engine only: RedTeleOp / Bl
                     mode, driveAllowed, follower != null, ffPower, yawRateDeg, batteryVoltage, actualShooterRpm(), lastShooterTargetRpm, encoderFeedback, speedScale, forward, strafe, turnStick,
                     slewForward, slewStrafe, slewTurn, haveTag ? tagId : -1, tx, range, shooterPower,
                     limelight == null ? "noconfig" : (limelight.isConnected() ? "ok" : "unreachable")));
+
+            // One line per second that answers "why did/didn't it shoot".
+            android.util.Log.i("SHOT_TELEM", String.format(
+                    "want=%.0f now=%.0f ready=%s lock=%s tx=%.1f range=%.1f trig=%s bumper=%s auto=%s feed=%.2f feedOk=%s trip=%s V=%.1f",
+                    wantedRpm, actualShooterRpm(), wheelOnSpeedNow, turretLocked(), tx, range,
+                    shotHeld, gamepad1.right_bumper, AUTO_SHOOT, intakePower, feedReady, intakeTripped, batteryVoltage));
+
+            // Edge events only: these are what a match log is actually read for.
+            if (shotHeld != lastShotHeld) {
+                lastShotHeld = shotHeld;
+                android.util.Log.i("SHOT_EVENT", shotHeld
+                        ? String.format("SHOT START want=%.0f now=%.0f lock=%s tx=%.1f range=%.1f",
+                            wantedRpm, actualShooterRpm(), turretLocked(), tx, range)
+                        : String.format("SHOT END   want=%.0f now=%.0f", wantedRpm, actualShooterRpm()));
+            }
+            boolean feedOn = intakePower > 0.01;
+            if (feedOn != lastFeedOn) {
+                lastFeedOn = feedOn;
+                android.util.Log.i("SHOT_EVENT", String.format("FEED %s power=%.2f wheel=%.0f target=%.0f",
+                        feedOn ? "ON " : "OFF", intakePower, actualShooterRpm(), lastShooterTargetRpm));
+            }
+            boolean locked = turretLocked();
+            if (locked != lastLocked) {
+                lastLocked = locked;
+                android.util.Log.i("SHOT_EVENT", String.format("TURRET %s tx=%.1f angle=%.0f",
+                        locked ? "LOCKED" : "LOST  ", tx, aim.angleDeg()));
+            }
         }
     }
 
