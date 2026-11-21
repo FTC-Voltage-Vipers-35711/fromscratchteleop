@@ -58,6 +58,12 @@ public class AutoShotTest extends OpMode {
     /** Full power until the wheel is this far below the target, then closed loop takes over. */
     public static boolean SPINUP_BOOST = true;
     public static double SPINUP_BOOST_RPM = 350;
+    /** Above the target by this much, cut power so the wheel coasts DOWN instead of waiting. */
+    public static boolean SPINDOWN_BRAKE = true;
+    public static double SPINDOWN_BRAKE_RPM = 150;
+    public static double SPINDOWN_BRAKE_POWER = -0.25;
+    /** dpad up/down trim on the table rpm, per press. */
+    public static double TRIM_RPM = 20;
     public static boolean VOLTAGE_COMP = true;
     public static double NOMINAL_VOLTAGE = 13.0;
 
@@ -95,6 +101,7 @@ public class AutoShotTest extends OpMode {
     private long lastLogMs;
 
     private boolean wheelReady, turretReady;
+    private double trimRpm;
     private boolean wheelBeeped, turretBeeped;
     private long spinupStartMs, lastSpinupMs;
     private android.media.ToneGenerator tone;
@@ -186,8 +193,11 @@ public class AutoShotTest extends OpMode {
         // ---- shooter: speed comes from the distance table, nothing to dial ----
         double wantedRpm = Double.NaN;
         if (shootable()) {
-            wantedRpm = clamp(ShooterCalc.rpmForDistance(smoothRange), MIN_RPM, MAX_RPM);
+            wantedRpm = clamp(ShooterCalc.rpmForDistance(smoothRange) + trimRpm, MIN_RPM, MAX_RPM);
         }
+        // manual trim so a correction does not need a rebuild
+        if (gamepad1.dpad_up) trimRpm += TRIM_RPM;
+        if (gamepad1.dpad_down) trimRpm -= TRIM_RPM;
         double wheelRpm = wheelRpm();
         if (shotHeld) {
             if (spinupStartMs == 0) spinupStartMs = System.currentTimeMillis();
@@ -378,10 +388,17 @@ public class AutoShotTest extends OpMode {
 
     /** Closed loop on the motor encoder: wheel rpm -> motor rpm -> motor ticks/s. */
     private void setWheelRpm(double rpm) {
-        // The velocity loop accelerates gently from a standstill. Until the wheel is close to the
-        // target, drive full power: that is torque-limited, not loop-limited, so spin-up is quick.
-        if (SPINUP_BOOST && wheelRpm() < rpm - SPINUP_BOOST_RPM) {
+        double measured = wheelRpm();
+        // The velocity loop accelerates gently and does not brake. Drive the wheel to the target
+        // from both sides: full power below, power cut (or a light reverse) above. Inertia is most
+        // of the delay, so only breaking out of the loop shortens it.
+        if (SPINUP_BOOST && measured < rpm - SPINUP_BOOST_RPM) {
             setWheelPower(1.0);
+            return;
+        }
+        if (SPINDOWN_BRAKE && measured > rpm + SPINDOWN_BRAKE_RPM) {
+            // Coast when it is close, brake electrically when it is far over.
+            setWheelPower(measured - rpm > 600 ? SPINDOWN_BRAKE_POWER : 0);
             return;
         }
         lastWheelPower = 0;

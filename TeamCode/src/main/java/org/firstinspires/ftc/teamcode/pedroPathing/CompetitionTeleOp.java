@@ -1060,6 +1060,10 @@ public class CompetitionTeleOp extends OpMode {
     /** Full power until the wheel is this far below the target, then closed loop takes over. */
     public static boolean SPINUP_BOOST = true;
     public static double SPINUP_BOOST_RPM = 350;
+    /** Above the target by this much the loop does not brake, so cut power and let it coast down. */
+    public static boolean SPINDOWN_BRAKE = true;
+    public static double SPINDOWN_BRAKE_RPM = 150;
+    public static double SPINDOWN_BRAKE_POWER = -0.25;
     /** Sentinel key meaning "last thing sent was the boost". */
     private static final double BOOST_KEY = -999;
 
@@ -1075,6 +1079,19 @@ public class CompetitionTeleOp extends OpMode {
                     double p = LimelightAim.SHOOTER_INVERT ? -1 : 1;
                     if (shooterA != null) shooterA.setPower(p);
                     if (shooterB != null) shooterB.setPower(LimelightAim.SHOOTER_B_REVERSED ? -p : p);
+                    lastShooterTargetRpm = rpm;
+                }
+                return;
+            }
+            // Above the target the loop will not brake, so the wheel coasts for seconds. Cut power
+            // (or reverse briefly when it is far over) until it falls back into the band.
+            if (SPINDOWN_BRAKE && measured > rpm + SPINDOWN_BRAKE_RPM) {
+                if (lastShooterPower != BOOST_KEY + 1) {
+                    lastShooterPower = BOOST_KEY + 1;
+                    double brake = measured - rpm > 600 ? SPINDOWN_BRAKE_POWER : 0;
+                    double bp = LimelightAim.SHOOTER_INVERT ? -brake : brake;
+                    if (shooterA != null) shooterA.setPower(bp);
+                    if (shooterB != null) shooterB.setPower(LimelightAim.SHOOTER_B_REVERSED ? -bp : bp);
                     lastShooterTargetRpm = rpm;
                 }
                 return;
