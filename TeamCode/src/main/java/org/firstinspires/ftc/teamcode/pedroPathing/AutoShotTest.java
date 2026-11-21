@@ -66,6 +66,14 @@ public class AutoShotTest extends OpMode {
     public static double REVERSE_FEED_POWER = -0.6;
     public static double TRIGGER_DEADBAND = 0.15;
 
+    // ---- Ready signals ----
+    /** Wheel counts as on speed within this many rpm of the table number. */
+    public static double READY_RPM = 120;
+    /** Turret counts as on target within this many degrees of tx. */
+    public static double TURRET_READY_DEG = 2.5;
+    /** 0 = never beep again for that condition until it goes false. */
+    public static int BEEP_MS = 140;
+
     private Limelight3A limelight;
     private Turret turret;
     private final TurretAim aim = new TurretAim();
@@ -85,6 +93,11 @@ public class AutoShotTest extends OpMode {
     private double slewF, slewS, slewT;
     private double batteryVoltage = 12.5;
     private long lastLogMs;
+
+    private boolean wheelReady, turretReady;
+    private boolean wheelBeeped, turretBeeped;
+    private long spinupStartMs, lastSpinupMs;
+    private android.media.ToneGenerator tone;
 
     @Override
     public void init() {
@@ -108,6 +121,12 @@ public class AutoShotTest extends OpMode {
 
         attachShooters();
         attachIntake();
+
+        try {
+            tone = new android.media.ToneGenerator(android.media.AudioManager.STREAM_MUSIC, 90);
+        } catch (Exception e) {
+            tone = null;                     // no audio device on a Control Hub; rumble still works
+        }
 
         telemetry.addData("limelight", limelight == null ? "missing" : "ok");
         telemetry.addData("turret", turret == null ? "NOT FOUND" : turret.describe());
@@ -171,12 +190,37 @@ public class AutoShotTest extends OpMode {
         }
         double wheelRpm = wheelRpm();
         if (shotHeld) {
+            if (spinupStartMs == 0) spinupStartMs = System.currentTimeMillis();
             if (!Double.isNaN(wantedRpm)) setWheelRpm(wantedRpm);
             else setWheelPower(0.60);            // no range: a sane default rather than nothing
         } else if (gamepad1.right_bumper) {
             setWheelPower(REVERSE_POWER);
         } else {
             setWheelPower(0);
+        }
+
+        // ---- ready signals ----
+        wheelReady = shotHeld && !Double.isNaN(wantedRpm) && wheelRpm > 500
+                && Math.abs(wheelRpm - wantedRpm) <= READY_RPM;
+        turretReady = AUTO_AIM && fresh && Math.abs(tx - AIM_OFFSET_DEG) <= TURRET_READY_DEG
+                && !aim.atLimit();
+
+        if (!shotHeld) {                        // released: arm the signals again, forget the timer
+            wheelBeeped = false;
+            spinupStartMs = 0;
+        }
+        if (wheelReady && !wheelBeeped) {
+            wheelBeeped = true;
+            lastSpinupMs = spinupStartMs == 0 ? 0 : System.currentTimeMillis() - spinupStartMs;
+            beep(false);
+            android.util.Log.i("AUTOSHOT", String.format("WHEEL READY rpm=%.0f target=%.0f spinup_ms=%d",
+                    wheelRpm, wantedRpm, lastSpinupMs));
+        }
+        if (!turretReady) turretBeeped = false;
+        if (turretReady && !turretBeeped) {
+            turretBeeped = true;
+            beep(true);
+            android.util.Log.i("AUTOSHOT", String.format("TURRET READY tx=%.1f angle=%.0f", tx, aim.angleDeg()));
         }
 
         // ---- feeder ----
@@ -195,7 +239,9 @@ public class AutoShotTest extends OpMode {
         telemetry.addData("shot hold", holding ? "HOLDING STILL" : (shotHeld ? "aiming" : "-"));
         telemetry.addLine("---- SHOT ----");
         telemetry.addData("table rpm", "%.0f", wantedRpm);
-        telemetry.addData("wheel rpm now", "%.0f", wheelRpm);
+        telemetry.addData("wheel rpm now", "%.0f%s", wheelRpm, wheelReady ? "   << READY >>" : "");
+        telemetry.addData("turret ready", turretReady ? "READY" : "-");
+        if (lastSpinupMs > 0) telemetry.addData("last spin-up", "%d ms", lastSpinupMs);
         telemetry.addData("shooter power", "%.2f", shotHeld ? lastWheelPower : 0);
         telemetry.addData("feeding", "%.2f", feed);
         telemetry.addData("battery", "%.1f V", batteryVoltage);
@@ -213,6 +259,24 @@ public class AutoShotTest extends OpMode {
     }
 
     // ---- helpers ----
+
+    /**
+     * Ready signal. The Control Hub has no speaker, so the reliable channel is the gamepad:
+     * one blip = wheel on speed, two blips = turret on target. A tone is attempted too, in case
+     * audio is routed out of the hub.
+     */
+    private void beep(boolean turret) {
+        try {
+            if (turret) gamepad1.rumbleBlips(2);
+            else gamepad1.rumble(BEEP_MS);
+        } catch (Exception ignored) { }
+        if (tone != null) {
+            try {
+                tone.startTone(turret ? android.media.ToneGenerator.TONE_PROP_BEEP2
+                        : android.media.ToneGenerator.TONE_PROP_BEEP, BEEP_MS);
+            } catch (Exception ignored) { }
+        }
+    }
 
     /**
      * Mecanum drive straight to the four motors, no odometry needed.
