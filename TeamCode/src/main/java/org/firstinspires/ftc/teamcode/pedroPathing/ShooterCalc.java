@@ -62,10 +62,13 @@ public final class ShooterCalc {
      * Current rows are the old power guesses evaluated on the same curve, still PLACEHOLDERS.
      */
     public static double[][] TABLE = {
-            {45, 2470},   // EXTRAPOLATED from the two measured rows (10 rpm/in), near end is geometry-marginal
+            {45, 2700},   // CLAMP below the useful band (48 measured 2679; 45 is geometry-marginal)
+            {48, 2679},   // MEASURED 2026-11-21: 10 makes at reported 48-49, 0.72 power, 2610-2758 rpm
             {60, 2625},   // MEASURED 2026-11-21: 10 makes at reported 60-61, 0.70 power, 2543-2657 rpm
             {79, 2820},   // MEASURED 2026-11-21: 15 makes at tape 72 / reported 78-80, 0.77 power, 2738-2882
     };
+    // Not monotonic on purpose: fixed hood means the near shot needs MORE wheel speed to reach the
+    // same target height (48 -> 2679 rpm, 60 -> 2625 rpm). Do not "smooth" this into a line.
 
     /** Flywheel power at a given distance from the measured table. NaN when unset. */
     public static double powerForDistance(double distIn) {
