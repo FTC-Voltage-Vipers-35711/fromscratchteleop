@@ -74,20 +74,31 @@ TurretAim.MAX_POWER        0.15      (0.35 browned out the Limelight)
 TurretAim.DEADBAND_DEG     2.5
 TurretAim.SEARCH_ENABLED   false
 TurretAim.DEG_PER_SEC      90        STILL A GUESS (turret rate never measured)
-ShooterCalc.DIST_K         3.57      (verified 48 in -> 48.0, 72 in -> 72.0)
-ShooterCalc.TABLE          {24:1540, 48:2060, 72:2570, 96:3090}  wheel RPM, still guesses
+ShooterCalc.DIST_K         3.57      blue hive (verified 48 -> 48.0, 72 -> 72.0)
+ShooterCalc.DIST_K_RED     3.20      red hive (48 in ta 0.00435, 72 in ta 0.00203)
+ShooterCalc.SHOT_MIN_RANGE_IN 45     below this no speed reliably scores
+ShooterCalc.TABLE          {45:2700, 48:2679, 60:2625, 79:2820}  wheel RPM - MEASURED
+                                     48 = 10 makes, 60 = 10 makes, 79 = 15 makes (2026-11-21)
+                                     NOT monotonic: the fixed hood needs more speed up close
 CompetitionTeleOp.SHOOT_MODE        RANGE_TABLE  (closed-loop wheel RPM on the encoder)
 CompetitionTeleOp.SHOOTER_RPM_AT_FULL_POWER 3430 (measured)
 CompetitionTeleOp.SHOT_POWER_LATCH  on   (speed frozen per shot, re-latched on trim)
 CompetitionTeleOp.SHOT_HOLD_DEG     6    (turret holds still while shooting, inside 6 deg)
-CompetitionTeleOp.ALLIANCE          BLUE (Shooter Tune is hard-wired to the RED hive for now)
+CompetitionTeleOp.ALLIANCE          BLUE (all shooter tuning so far is RED; Auto Shot Test is red)
 BLUE_HIVE_TAGS   {38,39,40,41,42,43,44,45}
-RED_HIVE_TAGS    {30,31,32,33,34}
+RED_HIVE_TAGS    {30,31,32,33}       aim + range use the MIDPOINT of all visible hive tags
 ```
 
 **Bumper/trigger split is deliberately different per OpMode:** Shooter Tune = right TRIGGER
 shoots, right BUMPER reverses. Competition TeleOp = right BUMPER shoots, right TRIGGER reverses.
 Trim direction is the same in both: **dpad DOWN adds power** (ball short), dpad up removes it.
+
+**Ranging: index table rows by the number the robot reports, not by the tape.** At 48 in the
+robot reads ~48, at 72 in it reads ~78-80 - the error grows with distance (lens distortion) but
+it is repeatable to +-1 in at a given spot, which is all the table needs. Do not "fix" the tape
+mismatch by retuning `DIST_K`; it only made the constant drift between visits. Both `DIST_K`
+values above were measured with the tape from the **lens**, never from the chassis (a chassis
+datum adds ~6-8 in).
 
 **Flywheel encoder measured 2026-11-20** (Shooter Test, 12.9 V pack, 28 CPR read through
 `turretShootMotor2`):
@@ -118,20 +129,15 @@ table bakes in sag.
    72 in: `ta = 0.00246` -> reads 71.7-72.1 (spread is one tag vs two tags in frame). The inverse
    square holds exactly (ta ratio 2.24 vs distance ratio squared 2.25), so no offset term is
    needed. The old 2.59 came from scaling a 3.67 measured on a different-sized tag.
-2. **The shot table is still a guess.** Those four rows are the old power guesses converted at
-   3430 rpm/power, not measured shots. This is the last blocking item for a working auto-distance
-   shot. See #7 in Next steps for the measured procedure — the tool now logs RPM rows.
-3. **Closed-loop wheel RPM does not hold at the top of the range — observed 2026-11-20.** The
-   TeleOp commanded ~3200 rpm; about 3 s later the wheel read ~2300 rpm and stayed there. 3200
-   wheel rpm is 93 % of the 3430 rpm full-power ceiling measured at 12.9 V, and the pack sags to
-   ~11.4 V under a two-motor load, so the loop is very likely saturated (asking for more speed
-   than the pack can give), not mistuned. Before trusting closed loop: (a) cap the table at about
-   85 % of the ceiling (~2900 rpm), (b) read `wanted rpm` vs `flywheel rpm now` at 2000 / 2600 /
-   2900 and see where the actual falls short, (c) only then touch `SHOOTER_KP` (12.0 is hot for a
-   two-motor wheel; 6.0 is the safer start) and check for integral windup.
-   Why this matters: open-loop power drifted ~20 % between two sessions twenty minutes apart at
-   the same command and voltage (0.63 gave 2314-2486 rpm at 22:11, 2686-2971 rpm at 22:20), which
-   is what pushed the shooter to closed loop in the first place.
+2. ~~**The shot table is still a guess.**~~ **Measured 2026-11-21.** 35 makes across three
+   positions: {48, 2679} (10 makes), {60, 2625} (10), {79, 2820} (15, at tape 72). The loop held
+   2738-2882 rpm while the pack sagged 12.6 -> 11.7 V. The old guess was 13 % low at 60 in.
+   The table is NOT monotonic on purpose - the fixed hood needs more wheel speed at close range.
+   Only the 48-79 band is measured; anything outside clamps to the end rows.
+3. ~~**Closed-loop wheel RPM does not hold at the top of the range.**~~ **Resolved 2026-11-21.**
+   The 3200 -> 2300 drop was saturation: 3200 is 93 % of the 3430 rpm ceiling. Held speeds inside
+   the real range (2500-2900) are stable to +-2.5 %, which is why the measured table repeats.
+   Keep every table row under ~2900 and the loop never saturates.
 4. **`RATE_DEG_PER_SEC = 90`** (turret deg/s at full power) is a placeholder. Every integration
    of turret angle depends on it. Measurement is built: pad2 X in the TeleOp spins the turret for
    1 s at `TURRET_MANUAL_POWER` and logs `TURRET_CAL rate=.. deg/s`. It aborts if no tag is in view
@@ -146,25 +152,23 @@ table bakes in sag.
 
 ## 6. Next steps, in order
 
-1. **Prove the closed-loop wheel RPM.** Shooter Tune or TeleOp, spin and watch `wanted rpm` vs
-   `flywheel rpm now` at roughly 2000 / 2600 / 2900 wheel rpm. History says a 3200 command decays
-   to 2300 within ~3 s (see Known wrong #3). If the actual plateaus below the command everywhere,
-   cap the table under the ceiling; if it oscillates, drop `SHOOTER_KP` from 12.0 to ~6.0.
-2. **Rebuild the shot table in RPM** (the big one, and the last blocker):
-   - Restart Robot, select **Shooter Tune** (hard-wired to the RED hive tags for now).
-   - Right **trigger** spins, left **trigger** feeds, **dpad down** = too short = more power.
-   - Stand at 36 / 60 / 84 in (**hypotenuse: lens -> tag centre**, not floor to hive base).
-   - Press **X** to start from the table value, fire, trim, and press **A** (bottom button, Cross)
-     the moment a disc drops in. It logs `SHOOTER_TUNE {distance_in, wheel_rpm}` ready to paste.
-   - Rows go into `ShooterCalc.TABLE`; keep them monotonic in distance.
-3. **Measure the turret rate.** Competition TeleOp, turret parked backwards, left stick click to
+1. ~~**Prove the closed-loop wheel RPM.**~~ **Done 2026-11-21** - held speeds inside 2500-2900 are
+   stable to +-2.5 % across a pack sag, and that is what the table is built on.
+2. ~~**Rebuild the shot table in RPM.**~~ **Done 2026-11-21** - 35 makes, rows {48, 2679}
+   {60, 2625} {79, 2820}. The match TeleOp still interpolates from these, so re-check after any
+   change to the hood, the wheel or the belt.
+3. **Test the integrated OpMode end to end**: `Auto Shot Test` (drive + auto turret midpoint on red
+   30-33 + table rpm on the trigger). Watch `table rpm` vs `wheel rpm now`, and confirm the turret
+   sits between the hive tags rather than on an edge one. If `tx` twitches when a tag enters or
+   leaves the frame, raise `TurretAim.DEADBAND_DEG` to 3.5.
+4. **Measure the turret rate.** Competition TeleOp, turret parked backwards, left stick click to
    zero, tag in view, pad2 **X**. Take the `TURRET_CAL rate=.. deg/s` value into
    `TurretAim.DEG_PER_SEC` and `CompetitionTeleOp.TURRET_RATE_DEG_PER_SEC`.
-4. **Bake the tag map**: drive the red hive (the robot is on red now), let each tag be seen from
+5. **Bake the tag map**: drive the red hive (the robot is on red now), let each tag be seen from
    3+ positions, read the `TAGMAP id=.. x=.. y=..` lines, paste into `TagMap.BAKED`. Field aim no
    longer refits while parked (`SOLVE_MOVE_IN = 2.0`), so the map only learns when the robot moves.
-5. **Set the starting pose** for whichever loading zone the match starts in.
-6. **Then** turn on `POSE_CORRECTION` (range-only pose fixes) — not before 3 and 4 are done,
+6. **Set the starting pose** for whichever loading zone the match starts in.
+7. **Then** turn on `POSE_CORRECTION` (range-only pose fixes) — not before 3 and 4 are done,
    because it corrects with the same model that would otherwise be wrong.
 
 ---
