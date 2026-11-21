@@ -57,11 +57,11 @@ public class AutoShotTest extends OpMode {
     public static double REVERSE_POWER = -0.5;
     /** Full power until the wheel is this far below the target, then closed loop takes over. */
     public static boolean SPINUP_BOOST = true;
-    public static double SPINUP_BOOST_RPM = 350;
+    public static double SPINUP_BOOST_RPM = 900;   // hand over EARLY: full power overshoots a flywheel
     /** Above the target by this much, cut power so the wheel coasts DOWN instead of waiting. */
     public static boolean SPINDOWN_BRAKE = true;
-    public static double SPINDOWN_BRAKE_RPM = 150;
-    public static double SPINDOWN_BRAKE_POWER = -0.25;
+    public static double SPINDOWN_BRAKE_RPM = 60;
+    public static double SPINDOWN_BRAKE_POWER = -0.60;   // ceiling for the proportional brake
     /** dpad up/down trim on the table rpm, per press. */
     public static double TRIM_RPM = 20;
     public static boolean VOLTAGE_COMP = true;
@@ -397,8 +397,8 @@ public class AutoShotTest extends OpMode {
             return;
         }
         if (SPINDOWN_BRAKE && measured > rpm + SPINDOWN_BRAKE_RPM) {
-            // Coast when it is close, brake electrically when it is far over.
-            setWheelPower(measured - rpm > 600 ? SPINDOWN_BRAKE_POWER : 0);
+            // Proportional brake: 1 % power per 25 rpm over, capped. A fixed step chatters.
+            setWheelPower(clamp(-(measured - rpm) / 2500.0, SPINDOWN_BRAKE_POWER, 0));
             return;
         }
         lastWheelPower = 0;

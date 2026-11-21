@@ -191,6 +191,8 @@ public class CompetitionTeleOp extends OpMode {   // engine only: RedTeleOp / Bl
     // ---- Live shot trim: dpad DOWN = too short (more power), dpad UP = too high (less) ----
     /** Small on purpose: this is the final fraction of a percent of a shot. */
     public static double SHOT_POWER_TRIM_STEP = 0.004;
+    /** Hard cap on accumulated trim so the dpad cannot walk the target to the ceiling (~170 rpm). */
+    public static double SHOT_TRIM_MAX = 0.05;
     /** Holding the dpad repeats the trim at this rate (ms). */
     public static double SHOT_TRIM_REPEAT_MS = 90;
     /** Additive offset on top of the table power. Positive = more power = farther. */
@@ -428,6 +430,7 @@ public class CompetitionTeleOp extends OpMode {   // engine only: RedTeleOp / Bl
             lastTrimMs = trimNow;
         }
         if (gamepad1.leftStickButtonWasPressed()) shotPowerTrim = 0;
+        shotPowerTrim = clamp(shotPowerTrim, -SHOT_TRIM_MAX, SHOT_TRIM_MAX);
         if (gamepad1.leftStickButtonWasPressed()) {
             aim.reset();
             aim.zeroAngle();          // turret must be parked backwards when this is pressed
@@ -1125,11 +1128,11 @@ public class CompetitionTeleOp extends OpMode {   // engine only: RedTeleOp / Bl
 
     /** Full power until the wheel is this far below the target, then closed loop takes over. */
     public static boolean SPINUP_BOOST = true;
-    public static double SPINUP_BOOST_RPM = 350;
+    public static double SPINUP_BOOST_RPM = 900;   // hand over EARLY: full power overshoots a flywheel
     /** Above the target by this much the loop does not brake, so cut power and let it coast down. */
     public static boolean SPINDOWN_BRAKE = true;
-    public static double SPINDOWN_BRAKE_RPM = 150;
-    public static double SPINDOWN_BRAKE_POWER = -0.25;
+    public static double SPINDOWN_BRAKE_RPM = 60;
+    public static double SPINDOWN_BRAKE_POWER = -0.60;   // ceiling for the proportional brake
     /** Sentinel key meaning "last thing sent was the boost". */
     private static final double BOOST_KEY = -999;
 
@@ -1152,14 +1155,13 @@ public class CompetitionTeleOp extends OpMode {   // engine only: RedTeleOp / Bl
             // Above the target the loop will not brake, so the wheel coasts for seconds. Cut power
             // (or reverse briefly when it is far over) until it falls back into the band.
             if (SPINDOWN_BRAKE && measured > rpm + SPINDOWN_BRAKE_RPM) {
-                if (lastShooterPower != BOOST_KEY + 1) {
-                    lastShooterPower = BOOST_KEY + 1;
-                    double brake = measured - rpm > 600 ? SPINDOWN_BRAKE_POWER : 0;
-                    double bp = LimelightAim.SHOOTER_INVERT ? -brake : brake;
-                    if (shooterA != null) shooterA.setPower(bp);
-                    if (shooterB != null) shooterB.setPower(LimelightAim.SHOOTER_B_REVERSED ? -bp : bp);
-                    lastShooterTargetRpm = rpm;
-                }
+                // Proportional brake: 1 % power per 25 rpm over, capped. A fixed step chatters.
+                double brake = clamp(-(measured - rpm) / 2500.0, SPINDOWN_BRAKE_POWER, 0);
+                lastShooterPower = BOOST_KEY + 1;      // recomputed every loop, so no key caching
+                double bp = LimelightAim.SHOOTER_INVERT ? -brake : brake;
+                if (shooterA != null) shooterA.setPower(bp);
+                if (shooterB != null) shooterB.setPower(LimelightAim.SHOOTER_B_REVERSED ? -bp : bp);
+                lastShooterTargetRpm = rpm;
                 return;
             }
         }
