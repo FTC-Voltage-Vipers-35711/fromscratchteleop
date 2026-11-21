@@ -6,6 +6,7 @@ import com.qualcomm.robotcore.eventloop.opmode.Autonomous;
 @Autonomous(name = "Red Auto (Garden)", group = "Autonomous")
 public class RedAutoGarden extends AutoPathBase {
     @Override protected boolean isBlue() { return false; }
+    @Override protected boolean shootsFirst() { return true; }   // spin up + shoot the preload, then drive
     @Override protected String autoName() { return "Red Garden"; }
     @Override protected double[][] waypoints() {
         return new double[][]{

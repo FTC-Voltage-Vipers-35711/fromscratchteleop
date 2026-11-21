@@ -5,52 +5,77 @@ import com.pedropathing.geometry.BezierLine;
 import com.pedropathing.geometry.Pose;
 import com.pedropathing.paths.PathChain;
 import com.pedropathing.util.Timer;
+import com.qualcomm.hardware.limelightvision.LLResult;
+import com.qualcomm.hardware.limelightvision.LLResultTypes;
+import com.qualcomm.hardware.limelightvision.Limelight3A;
 import com.qualcomm.robotcore.eventloop.opmode.OpMode;
+import com.qualcomm.robotcore.hardware.DcMotor;
+import com.qualcomm.robotcore.hardware.DcMotorEx;
+
+import java.util.List;
 
 /**
  * Base for the match autonomous paths.
  *
- * BELT-SLIP RULES these paths follow (learned the hard way, see AGENT_NOTES):
- *   1. No strafing. The robot's heading is ALWAYS the travel direction, or exactly its reverse
- *      (a straight backwards drive). A mecanum robot strafes whenever heading != travel, and
- *      strafing is what makes the belts slip.
- *   2. No big turns while moving. Every leg starts with a short 1.5 in "align" segment that
- *      carries the heading change, then the rest of the leg is driven with a constant heading.
- *      Turning over 1.5 in is close to a pivot, so almost no sideways scrub.
- *   3. The whole thing runs through {@link Ramp}, which caps follower power so no command steps.
+ * BELT-SLIP RULES these paths follow (see AGENT_NOTES):
+ *   1. No strafing. Heading is ALWAYS the travel direction, or exactly its reverse.
+ *   2. No big turns while moving: each leg starts with a 1.5 in align segment that carries the
+ *      heading change, then drives straight with the heading locked.
+ *   3. Everything runs through {@link Ramp}, which caps follower power so no command steps.
  *
- * Waypoints are given in RED-side field inches (x, y, starting heading in degrees) and mirrored
- * for blue with x -> FIELD_WIDTH - x, heading -> 180 - heading.
+ * Optional opening shot (garden autos): spin the wheel to the table speed for the measured
+ * distance, lock the turret on this alliance's hive, feed discs, THEN drive the path.
  */
 public abstract class AutoPathBase extends OpMode {
 
-    /** True for the blue alliance (waypoints get mirrored). */
     protected abstract boolean isBlue();
-
-    /** Red-side waypoints: {x, y, headingDeg} per point, in driving order. */
     protected abstract double[][] waypoints();
-
-    /** Text shown on the Driver Station so the run can be identified. */
     protected abstract String autoName();
 
+    /** Override true for the garden autos: shoot first, then drive. */
+    protected boolean shootsFirst() { return false; }
+
     public static double FIELD_WIDTH_IN = 144;
-    /** Length of the align segment that carries the heading change, inches. */
     public static double ALIGN_IN = 1.5;
-    /** Give up on a leg after this long, seconds. */
     public static double LEG_TIMEOUT_S = 9.0;
 
+    // ---- opening shot ----
+    public static String LIMELIGHT_NAME = "limelight";
+    public static int PIPELINE = 1;
+    public static int[] RED_HIVE_TAGS = {30, 31, 32, 33, 34, 35, 36, 37};
+    public static int[] BLUE_HIVE_TAGS = {38, 39, 40, 41, 42, 43, 44, 45};
+    /** Fallback only, when the camera cannot see the hive: the power that scored in testing. */
+    public static double AUTO_SHOT_POWER = 0.64;
+    /** Seconds to keep feeding once the shot is ready. */
+    public static double FIRE_S = 1.4;
+    /** Give up waiting for wheel/turret and just fire. */
+    public static double AIM_TIMEOUT_S = 4.0;
+    public static double WHEEL_READY_RPM = 150;
+    public static double TURRET_READY_DEG = 2.5;
+    public static double FEED_POWER = 1.0;
+
+    private enum Phase { AIM, FIRE, DRIVE }
+
     private Follower follower;
-    private Timer legTimer, autoTimer;
+    private Timer legTimer, autoTimer, phaseTimer;
     private PathChain[] legs;
     private Pose startPose;
     private int legIndex;
     private boolean timedOut;
+
+    private Limelight3A limelight;
+    private Turret turret;
+    private final TurretAim aim = new TurretAim();
+    private DcMotor shooterA, shooterB, intake;
+
+    private Phase phase = Phase.DRIVE;
+    private double tx, range = -1;
+    private boolean haveTag;
     private String state = "INIT";
 
+    // ---- field mirroring ----
     private Pose mirror(double x, double y, double headingDeg) {
-        if (isBlue()) {
-            return new Pose(FIELD_WIDTH_IN - x, y, Math.toRadians(180 - headingDeg));
-        }
+        if (isBlue()) return new Pose(FIELD_WIDTH_IN - x, y, Math.toRadians(180 - headingDeg));
         return new Pose(x, y, Math.toRadians(headingDeg));
     }
 
@@ -68,21 +93,15 @@ public abstract class AutoPathBase extends OpMode {
 
         legs = new PathChain[w.length - 1];
         double prevHeading = p[0].getHeading();
-
         for (int i = 1; i < w.length; i++) {
-            Pose from = p[i - 1];
-            Pose to = p[i];
-            double dx = to.getX() - from.getX();
-            double dy = to.getY() - from.getY();
+            Pose from = p[i - 1], to = p[i];
+            double dx = to.getX() - from.getX(), dy = to.getY() - from.getY();
             double len = Math.hypot(dx, dy);
             double travel = Math.atan2(dy, dx);
-
-            // Face the way we drive, or exactly backwards (straight reverse). Never sideways.
             boolean reverse = Math.abs(wrap(travel + Math.PI - prevHeading))
                     < Math.abs(wrap(travel - prevHeading));
             double heading = reverse ? travel + Math.PI : travel;
 
-            // Align over a short segment, then drive the rest with the heading locked.
             double alignIn = Math.min(ALIGN_IN, len * 0.4);
             Pose align = new Pose(from.getX() + dx / len * alignIn,
                     from.getY() + dy / len * alignIn, heading);
@@ -93,36 +112,147 @@ public abstract class AutoPathBase extends OpMode {
                     .addPath(new BezierLine(align, new Pose(to.getX(), to.getY(), heading)))
                     .setConstantHeadingInterpolation(heading)
                     .build();
-
             prevHeading = heading;
         }
     }
 
-    private void followNextLeg() {
-        if (legIndex >= legs.length) {
-            state = "DONE";
-            return;
+    // ---- opening shot plumbing ----
+
+    private int[] hiveTags() { return isBlue() ? BLUE_HIVE_TAGS : RED_HIVE_TAGS; }
+
+    private void readHive() {
+        if (limelight == null) { haveTag = false; return; }
+        LLResult r = limelight.getLatestResult();
+        if (r == null || !r.isValid()) { haveTag = false; return; }
+        List<LLResultTypes.FiducialResult> tags = r.getFiducialResults();
+        if (tags == null || tags.isEmpty()) { haveTag = false; return; }
+
+        double sumTx = 0, sumTa = 0;
+        int n = 0;
+        for (LLResultTypes.FiducialResult t : tags) {
+            for (int id : hiveTags()) {
+                if (t.getFiducialId() == id) {
+                    sumTx += t.getTargetXDegrees();
+                    sumTa += t.getTargetArea();
+                    n++;
+                    break;
+                }
+            }
         }
-        Ramp.reset();                       // power ramps up from a low start, no belt step
+        if (n == 0) { haveTag = false; return; }
+        tx = sumTx / n;                        // midpoint of the hive, same rule as the TeleOp
+        range = ShooterCalc.distanceFromArea(sumTa / n);
+        haveTag = true;
+    }
+
+    private double wheelRpm() {
+        DcMotor enc = shooterB != null ? shooterB : shooterA;
+        if (!(enc instanceof DcMotorEx)) return 0;
+        double ticks = Math.abs(((DcMotorEx) enc).getVelocity());
+        return ticks * 60.0 / CompetitionTeleOp.SHOOTER_MOTOR_CPR
+                * CompetitionTeleOp.SHOOTER_WHEEL_PER_MOTOR;
+    }
+
+    private void setWheelRpm(double rpm) {
+        DcMotorEx a = shooterA instanceof DcMotorEx ? (DcMotorEx) shooterA : null;
+        double motorRpm = rpm / Math.max(0.01, CompetitionTeleOp.SHOOTER_WHEEL_PER_MOTOR);
+        double ticks = motorRpm * CompetitionTeleOp.SHOOTER_MOTOR_CPR / 60.0;
+        if (a == null) { setWheelPower(AUTO_SHOT_POWER); return; }
+        a.setVelocity(LimelightAim.SHOOTER_INVERT ? -ticks : ticks);
+        if (shooterB instanceof DcMotorEx) {
+            double bt = LimelightAim.SHOOTER_B_REVERSED
+                    ? (LimelightAim.SHOOTER_INVERT ? ticks : -ticks)
+                    : (LimelightAim.SHOOTER_INVERT ? -ticks : ticks);
+            ((DcMotorEx) shooterB).setVelocity(bt);
+        }
+    }
+
+    private void setWheelPower(double power) {
+        double p = LimelightAim.SHOOTER_INVERT ? -power : power;
+        if (shooterA != null) shooterA.setPower(p);
+        if (shooterB != null) shooterB.setPower(LimelightAim.SHOOTER_B_REVERSED ? -p : p);
+    }
+
+    private void attachMechanisms() {
+        Turret.SERVO_IS_CONTINUOUS = true;
+        Turret.MIRROR_B = false;
+        Turret.INVERT = false;
+        Turret.ONLY = 0;
+        turret = Turret.find(hardwareMap);
+
+        try {
+            limelight = hardwareMap.get(Limelight3A.class, LIMELIGHT_NAME);
+            limelight.pipelineSwitch(PIPELINE);
+            limelight.setPollRateHz(20);
+            limelight.start();
+        } catch (Exception e) {
+            limelight = null;
+        }
+
+        java.util.TreeSet<String> names = new java.util.TreeSet<>();
+        for (String name : hardwareMap.getAllNames(DcMotor.class)) {
+            String lower = name.toLowerCase();
+            if (lower.contains("shoot")) names.add(name);
+            else if (lower.contains("intake")) {
+                try { intake = hardwareMap.get(DcMotor.class, name); } catch (Exception ignored) { }
+            }
+        }
+        for (String name : names) {
+            DcMotor m;
+            try { m = hardwareMap.get(DcMotor.class, name); } catch (Exception e) { continue; }
+            if (m == null) continue;
+            m.setMode(DcMotor.RunMode.RUN_USING_ENCODER);
+            if (m instanceof DcMotorEx) {
+                ((DcMotorEx) m).setVelocityPIDFCoefficients(CompetitionTeleOp.SHOOTER_KP,
+                        CompetitionTeleOp.SHOOTER_KI, CompetitionTeleOp.SHOOTER_KD,
+                        CompetitionTeleOp.SHOOTER_KF);
+            }
+            if (shooterA == null) shooterA = m;
+            else if (shooterB == null) { shooterB = m; break; }
+        }
+    }
+
+    // ---- path driving ----
+
+    private void followNextLeg() {
+        if (legIndex >= legs.length) { state = "DONE"; return; }
+        Ramp.reset();
         follower.followPath(legs[legIndex], true);
         state = "LEG " + (legIndex + 1) + "/" + legs.length;
         legTimer.resetTimer();
+    }
+
+    private void startDriving() {
+        phase = Phase.DRIVE;
+        if (intake != null) intake.setPower(0);
+        if (turret != null) turret.setPower(0);
+        setWheelPower(0);
+        legIndex = 0;
+        state = "DRIVING";
+        followNextLeg();
     }
 
     @Override
     public void init() {
         legTimer = new Timer();
         autoTimer = new Timer();
+        phaseTimer = new Timer();
+
+        ShooterCalc.DIST_K = isBlue() ? 3.57 : ShooterCalc.DIST_K_RED;
+
         follower = Constants.createFollower(hardwareMap);
         buildPaths();
         follower.setStartingPose(startPose);
+        attachMechanisms();
+        aim.reset();
+        aim.zeroAngle();                   // turret must be parked backwards at init
 
         telemetry.addData("auto", autoName());
         telemetry.addData("alliance", isBlue() ? "BLUE (mirrored)" : "RED");
         telemetry.addData("legs", legs.length);
-        telemetry.addData("start", String.format("%.1f, %.1f @ %.0f deg",
-                startPose.getX(), startPose.getY(), Math.toDegrees(startPose.getHeading())));
-        telemetry.addLine("both pads: START to run");
+        telemetry.addData("opens with a shot", shootsFirst());
+        telemetry.addData("turret", turret == null ? "NOT FOUND" : turret.describe());
+        telemetry.addData("limelight", limelight == null ? "missing" : "ok");
         telemetry.update();
     }
 
@@ -131,49 +261,102 @@ public abstract class AutoPathBase extends OpMode {
         Ramp.apply(follower);
         follower.update();
         telemetry.addData("auto", autoName());
+        telemetry.addData("start", String.format("%.1f, %.1f @ %.0f",
+                startPose.getX(), startPose.getY(), Math.toDegrees(startPose.getHeading())));
         telemetry.addData("x / y", "%.1f / %.1f", follower.getPose().getX(), follower.getPose().getY());
-        telemetry.addData("heading", "%.0f", Math.toDegrees(follower.getPose().getHeading()));
         telemetry.update();
     }
 
     @Override
     public void start() {
         autoTimer.resetTimer();
-        legIndex = 0;
+        phaseTimer.resetTimer();
         timedOut = false;
-        followNextLeg();
+        if (shootsFirst()) {
+            phase = Phase.AIM;
+            state = "AIMING";
+        } else {
+            startDriving();
+        }
     }
 
     @Override
     public void loop() {
-        Ramp.apply(follower);
         follower.update();
+        readHive();
 
-        if (!timedOut && legIndex < legs.length) {
-            if (!follower.isBusy()) {
-                legIndex++;
-                if (legIndex < legs.length) followNextLeg();
-                else state = "DONE";
-            } else if (legTimer.getElapsedTimeSeconds() > LEG_TIMEOUT_S) {
-                timedOut = true;
-                state = "TIMEOUT on leg " + (legIndex + 1);
-                follower.breakFollowing();
+        switch (phase) {
+            case AIM: {
+                if (turret != null && haveTag) turret.setPower(aim.update(tx, true));
+                else if (turret != null) turret.setPower(0);
+
+                double wanted = haveTag && range > 0
+                        ? ShooterCalc.rpmForDistance(range)
+                        : Double.NaN;
+                if (!Double.isNaN(wanted)) {
+                    wanted = Math.min(wanted, CompetitionTeleOp.SHOOTER_MAX_RPM);
+                }
+                if (!Double.isNaN(wanted)) setWheelRpm(wanted);
+                else setWheelPower(AUTO_SHOT_POWER);      // 0.64 fallback, no camera
+
+                boolean wheelReady = Double.isNaN(wanted)
+                        || Math.abs(wheelRpm() - wanted) <= WHEEL_READY_RPM;
+                boolean turretReady = haveTag && Math.abs(tx) <= TURRET_READY_DEG;
+                boolean timedOutAim = phaseTimer.getElapsedTimeSeconds() > AIM_TIMEOUT_S;
+
+                if ((wheelReady && turretReady) || timedOutAim) {
+                    phase = Phase.FIRE;
+                    phaseTimer.resetTimer();
+                    state = "FIRING" + (timedOutAim && !(wheelReady && turretReady) ? " (aim timeout)" : "");
+                }
+                break;
+            }
+
+            case FIRE: {
+                if (turret != null) turret.setPower(aim.stop());   // hold where it is
+                if (intake != null) intake.setPower(FEED_POWER);
+                if (phaseTimer.getElapsedTimeSeconds() > FIRE_S) {
+                    startDriving();
+                }
+                break;
+            }
+
+            case DRIVE:
+            default: {
+                Ramp.apply(follower);
+                if (!timedOut && legIndex < legs.length) {
+                    if (!follower.isBusy()) {
+                        legIndex++;
+                        if (legIndex < legs.length) followNextLeg();
+                        else state = "DONE";
+                    } else if (legTimer.getElapsedTimeSeconds() > LEG_TIMEOUT_S) {
+                        timedOut = true;
+                        state = "TIMEOUT on leg " + (legIndex + 1);
+                        follower.breakFollowing();
+                    }
+                }
+                break;
             }
         }
 
         telemetry.addData("auto", autoName());
-        telemetry.addData("alliance", isBlue() ? "BLUE" : "RED");
+        telemetry.addData("phase", phase);
         telemetry.addData("state", state);
+        telemetry.addData("range / tx", "%.1f in / %.1f deg", range, tx);
+        telemetry.addData("wheel rpm", "%.0f", wheelRpm());
         telemetry.addData("elapsed s", "%.1f", autoTimer.getElapsedTimeSeconds());
         telemetry.addData("x / y", "%.1f / %.1f", follower.getPose().getX(), follower.getPose().getY());
         telemetry.addData("heading", "%.0f", Math.toDegrees(follower.getPose().getHeading()));
         telemetry.addData("busy", follower.isBusy());
-        telemetry.addData("no strafe", "heading == travel direction");
         telemetry.update();
     }
 
     @Override
     public void stop() {
         if (follower != null) follower.breakFollowing();
+        if (turret != null) { turret.setPower(0); turret.stop(); }
+        setWheelPower(0);
+        if (intake != null) intake.setPower(0);
+        if (limelight != null) limelight.stop();
     }
 }
