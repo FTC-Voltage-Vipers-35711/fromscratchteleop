@@ -40,15 +40,17 @@ public final class ShooterCalc {
     public static double BALLISTIC_SCALE = 4.4;
 
     /**
-     * Measured shots from the real robot: { distance_in, flywheel_power 0..1 }.
-     * POWER, not RPM: the flywheel encoder reads zero on this robot, so power is what we can
-     * actually command and repeat. Fill from ShooterTune measurements, sorted by distance.
+     * Measured shots from the real robot: { distance_in, wheel_rpm }.
+     * RPM, not power: open-loop power drifted ~20 % between sessions (belt slip, motor heat,
+     * load), so the flywheel runs closed loop on the encoder and the table holds speed instead.
+     * Rows are still the old power guesses converted at 3430 rpm per unit of power (24/48/72/96)
+     * and stay monotonic; replace them with measured RPM rows as they are shot.
      */
     public static double[][] TABLE = {
-            {24, 0.45},
-            {48, 0.60},
-            {72, 0.75},
-            {96, 0.90},
+            {24, 1540},
+            {48, 2060},
+            {72, 2570},
+            {96, 3090},
     };
 
     /** Flywheel power at a given distance from the measured table. NaN when unset. */

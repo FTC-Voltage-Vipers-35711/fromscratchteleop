@@ -25,7 +25,7 @@ import java.util.List;
  *   left stick Y ......... coarse power
  *   X .................... load the table power for the current range (good starting point)
  *   Y .................... (unused)
- *   A .................... log the row: SHOOTER_TUNE {distance, power} rpm=..
+ *   A .................... log the row: SHOOTER_TUNE {distance_in, wheel_rpm}
  *
  * The distance comes from the hive tags through {@link ShooterCalc#distanceFromArea}. Fire, watch
  * where it lands, trim, fire again. When it goes in, press A: the logged pair is already in
@@ -120,8 +120,11 @@ public class ShooterTune extends OpMode {
         power = clamp(power, 0, MAX_POWER);
 
         if (gamepad1.xWasPressed()) {
-            double fromTable = ShooterCalc.powerForDistance(range);
-            if (!Double.isNaN(fromTable)) power = clamp(fromTable, 0, MAX_POWER);
+            // Table is in wheel RPM now: start at the power that would produce it open loop.
+            double rpmFromTable = ShooterCalc.rpmForDistance(range);
+            if (!Double.isNaN(rpmFromTable)) {
+                power = clamp(rpmFromTable / CompetitionTeleOp.SHOOTER_RPM_AT_FULL_POWER, 0, MAX_POWER);
+            }
         }
 
         // ---- wheel ----
@@ -143,8 +146,8 @@ public class ShooterTune extends OpMode {
 
         // ---- record ----
         if (gamepad1.aWasPressed()) {
-            Log.i("SHOOTER_TUNE", String.format("{%.0f, %.2f},  // rpm=%.0f tags=%d V=%.1f",
-                    range, power, wheelRpm(), tagCount, batteryVoltage));
+            Log.i("SHOOTER_TUNE", String.format("{%.0f, %.0f},  // wheel rpm row; power=%.2f tags=%d V=%.1f",
+                    range, wheelRpm(), power, tagCount, batteryVoltage));
         }
 
         telemetry.addData("range in", "%.1f", range);
@@ -153,7 +156,7 @@ public class ShooterTune extends OpMode {
         telemetry.addData("wheel output", "%.2f (%.0f rpm)", applied, wheelRpm());
         telemetry.addData("feeder", "%.2f", feed);
         telemetry.addData("battery", "%.1f V -> %.2f", batteryVoltage, scaled);
-        telemetry.addData("table power here", "%.2f", ShooterCalc.powerForDistance(range));
+        telemetry.addData("table rpm here", "%.0f", ShooterCalc.rpmForDistance(range));
         telemetry.addLine("RT=spin RB=reverse LT=feed LB=feed rev dpad=trim X=table A=log");
         telemetry.update();
 

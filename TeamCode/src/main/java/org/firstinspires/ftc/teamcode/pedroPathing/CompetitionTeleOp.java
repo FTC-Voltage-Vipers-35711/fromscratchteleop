@@ -118,14 +118,14 @@ public class CompetitionTeleOp extends OpMode {
     public enum ShootMode {
         /** Flywheel power follows the trigger (testing). */
         TRIGGER,
-        /** Limelight range -> ShooterCalc.TABLE (needs DIST_K + real rows). */
+        /** Limelight range -> ShooterCalc.TABLE wheel RPM, held closed loop on the encoder. */
         RANGE_TABLE,
         /** Limelight range -> fixed-hood projectile estimate. Works with only DIST_K set. */
         RANGE_BALLISTIC,
-        /** Limelight range -> measured distance/power table. This is the one to trust. */
+        /** Limelight range -> table value used as open-loop POWER (only if the encoder dies). */
         RANGE_POWER
     }
-    public static ShootMode SHOOT_MODE = ShootMode.RANGE_POWER;
+    public static ShootMode SHOOT_MODE = ShootMode.RANGE_TABLE;
 
     /** Hive tags used for the distance and the aim midpoint. */
     public static int[] BLUE_HIVE_TAGS = {38, 39, 40, 41, 42, 43, 44, 45};   // blue 2026-11-18
@@ -605,7 +605,8 @@ public class CompetitionTeleOp extends OpMode {
                     if (powerMode) {
                         shotLatchPower = clamp(tablePower + shotPowerTrim, 0, 1);
                     } else if (!Double.isNaN(wantedRpm)) {
-                        shotLatchRpm = wantedRpm;
+                        shotLatchRpm = clamp(wantedRpm + shotPowerTrim * SHOOTER_RPM_AT_FULL_POWER,
+                                0, SHOOTER_MAX_RPM);   // trim is in power units; convert to rpm
                     } else {
                         shotLatchPower = SHOOT_FALLBACK_POWER;
                     }
