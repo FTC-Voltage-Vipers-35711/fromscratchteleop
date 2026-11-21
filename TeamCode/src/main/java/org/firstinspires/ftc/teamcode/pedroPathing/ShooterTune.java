@@ -69,6 +69,9 @@ public class ShooterTune extends OpMode {
 
     @Override
     public void init() {
+        // This tool is hard-wired to the red hive for now, so it uses the red tag constant.
+        ShooterCalc.DIST_K = java.util.Arrays.equals(HIVE_TAGS, CompetitionTeleOp.BLUE_HIVE_TAGS)
+                ? ShooterCalc.DIST_K_BLUE : ShooterCalc.DIST_K_RED;
         try {
             limelight = hardwareMap.get(Limelight3A.class, LIMELIGHT_NAME);
             limelight.pipelineSwitch(PIPELINE);
