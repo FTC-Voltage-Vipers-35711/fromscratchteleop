@@ -49,6 +49,10 @@ public class ShooterTune extends OpMode {
     public static double FEED_POWER = 1.0;
     public static double REVERSE_FEED_POWER = -0.6;
     public static double TRIGGER_DEADBAND = 0.1;
+    /** Smoothing on the logged wheel speed, so an ill-timed A press logs the settled speed. */
+    public static double RPM_FILTER = 0.15;
+    /** "Settled" when the raw speed is within this many rpm of the smoothed value. */
+    public static double SETTLED_RPM = 120;
 
     private Limelight3A limelight;
     private DcMotor shooterA, shooterB, intake;
@@ -58,6 +62,8 @@ public class ShooterTune extends OpMode {
     private double range = -1;
     private double hiveTa;
     private int tagCount;
+    private int nearestTagId = -1;
+    private double smoothRpm;
     private double batteryVoltage = 12.5;
     private long lastTrimMs, lastLogMs;
 
@@ -145,15 +151,22 @@ public class ShooterTune extends OpMode {
         if (intake != null) intake.setPower(feed);
 
         // ---- record ----
+        // Smooth the wheel speed so pressing A during spin-up cannot log a half-speed row.
+        double nowRpm = wheelRpm();
+        if (applied == 0) smoothRpm = 0;                     // new spin starts clean
+        else smoothRpm = smoothRpm <= 0 ? nowRpm : smoothRpm + RPM_FILTER * (nowRpm - smoothRpm);
+        boolean settled = applied > 0.05 && Math.abs(nowRpm - smoothRpm) < SETTLED_RPM;
         if (gamepad1.aWasPressed()) {
-            Log.i("SHOOTER_TUNE", String.format("{%.0f, %.0f},  // wheel rpm row; power=%.2f tags=%d V=%.1f",
-                    range, wheelRpm(), power, tagCount, batteryVoltage));
+            Log.i("SHOOTER_TUNE", String.format("{%.0f, %.0f},  // tag=%d power=%.2f tags=%d V=%.1f %s",
+                    range, smoothRpm, nearestTagId, power, tagCount, batteryVoltage,
+                    settled ? "settled" : (applied > 0.05 ? "STILL SPINNING UP" : "wheel not spinning")));
         }
 
-        telemetry.addData("range in", "%.1f", range);
+        telemetry.addData("range in", "%.1f  (tag %d)", range, nearestTagId);
         telemetry.addData("hive ta / tags", String.format("%.5f / %d", hiveTa, tagCount));
         telemetry.addData("set power", "%.2f", power);
-        telemetry.addData("wheel output", "%.2f (%.0f rpm)", applied, wheelRpm());
+        telemetry.addData("wheel output", "%.2f (%.0f rpm, smooth %.0f%s)", applied, nowRpm, smoothRpm,
+                settled ? ", settled" : ", spinning up");
         telemetry.addData("feeder", "%.2f", feed);
         telemetry.addData("battery", "%.1f V -> %.2f", batteryVoltage, scaled);
         telemetry.addData("table rpm here", "%.0f", ShooterCalc.rpmForDistance(range));
@@ -163,8 +176,8 @@ public class ShooterTune extends OpMode {
         // Trace once a second so the calibration can be read from the laptop.
         if (nowMs - lastLogMs > 1000) {
             lastLogMs = nowMs;
-            Log.i("SHOOTER_RANGE", String.format("range=%.1f ta=%.5f tags=%d DIST_K=%.2f power=%.2f rpm=%.0f V=%.1f",
-                    range, hiveTa, tagCount, ShooterCalc.DIST_K, applied, wheelRpm(), batteryVoltage));
+            Log.i("SHOOTER_RANGE", String.format("range=%.1f tag=%d ta=%.5f tags=%d DIST_K=%.2f power=%.2f rpm=%.0f V=%.1f",
+                    range, nearestTagId, hiveTa, tagCount, ShooterCalc.DIST_K, applied, wheelRpm(), batteryVoltage));
         }
     }
 
@@ -185,10 +198,14 @@ public class ShooterTune extends OpMode {
 
         hiveTa = 0;
         tagCount = 0;
+        nearestTagId = -1;
         for (LLResultTypes.FiducialResult t : tags) {
             for (int id : HIVE_TAGS) {
                 if (t.getFiducialId() == id) {
-                    hiveTa = Math.max(hiveTa, t.getTargetArea());
+                    if (t.getTargetArea() > hiveTa) {
+                        hiveTa = t.getTargetArea();
+                        nearestTagId = id;      // the tag the range actually came from
+                    }
                     tagCount++;
                 }
             }
