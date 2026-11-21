@@ -17,8 +17,8 @@ import java.util.List;
  * Shooter Tune — find the flywheel power that puts the disc in the goal at a measured distance,
  * then log the row that goes into {@link ShooterCalc#TABLE}.
  *
- *   right bumper (hold) .. spin at the set power
- *   right trigger (hold) . reverse (clear a jam)
+ *   right trigger (hold) .. spin at the set power
+ *   right bumper ......... reverse (clear a jam)
  *   left trigger (hold) .. feed
  *   left bumper .......... feed reverse
  *   dpad down / up ....... MORE / less power (down = too short, up = too high)
@@ -126,8 +126,8 @@ public class ShooterTune extends OpMode {
 
         // ---- wheel ----
         applied = 0;
-        if (gamepad1.right_trigger > TRIGGER_DEADBAND) applied = REVERSE_POWER;
-        else if (gamepad1.right_bumper) applied = power;
+        if (gamepad1.right_bumper) applied = REVERSE_POWER;          // bumper = reverse (jam)
+        else if (gamepad1.right_trigger > TRIGGER_DEADBAND) applied = power;   // trigger = shoot
 
         double scaled = VOLTAGE_COMP && batteryVoltage > 10
                 ? clamp(applied * NOMINAL_VOLTAGE / batteryVoltage, -1, 1) : applied;
@@ -154,7 +154,7 @@ public class ShooterTune extends OpMode {
         telemetry.addData("feeder", "%.2f", feed);
         telemetry.addData("battery", "%.1f V -> %.2f", batteryVoltage, scaled);
         telemetry.addData("table power here", "%.2f", ShooterCalc.powerForDistance(range));
-        telemetry.addLine("RB=spin RT=reverse LT=feed LB=feed rev dpad=trim X=table A=log");
+        telemetry.addLine("RT=spin RB=reverse LT=feed LB=feed rev dpad=trim X=table A=log");
         telemetry.update();
 
         // Trace once a second so the calibration can be read from the laptop.

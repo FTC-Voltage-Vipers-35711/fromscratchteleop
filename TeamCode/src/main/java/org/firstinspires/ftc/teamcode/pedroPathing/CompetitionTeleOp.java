@@ -30,8 +30,8 @@ import java.util.List;
  *
  * Operator (gamepad 2), or gamepad 1 for a single-pad run:
  *   left trigger .......... intake                  left bumper ......... intake reverse
- *   right bumper (hold) ... spin the flywheel at the table power for the measured range
- *   right trigger ......... flywheel reverse (clear a jam)
+ *   right trigger (hold) .. shoot: flywheel at the table power for the measured range
+ *   right bumper ......... flywheel reverse (clear a jam)
  *   dpad left / right ..... turret override too
  *   dpad down / up ........ live shot trim: down = too short = more power
  *   A / B ................. the same movement-only / shooting-only toggles
@@ -377,7 +377,7 @@ public class CompetitionTeleOp extends OpMode {
         if (follower != null) follower.update();
 
         // Shot in progress: the wheel is being driven by the right bumper.
-        boolean shotHeld = gamepad1.right_bumper || gamepad2.right_bumper;
+        boolean shotHeld = gamepad1.right_trigger > TRIGGER_DEADBAND || gamepad2.right_trigger > TRIGGER_DEADBAND;
 
         boolean mechInput = gamepad1.right_trigger > TRIGGER_DEADBAND || gamepad2.right_trigger > TRIGGER_DEADBAND
                 || gamepad1.left_trigger > TRIGGER_DEADBAND || gamepad2.left_trigger > TRIGGER_DEADBAND
@@ -586,11 +586,11 @@ public class CompetitionTeleOp extends OpMode {
 
         boolean spinForward = false;
         if (mechAllowed) {
-            if (trigger > TRIGGER_DEADBAND) {
-                // Right TRIGGER reverses the flywheel now (clear a jam).
+            if (gamepad1.right_bumper || gamepad2.right_bumper) {
+                // Right BUMPER reverses the flywheel (clear a jam).
                 shooterPower = SHOOTER_REVERSE_POWER;
-            } else if (gamepad1.right_bumper || gamepad2.right_bumper) {
-                // Right BUMPER spins the shot direction, at table power for the measured range.
+            } else if (trigger > TRIGGER_DEADBAND) {
+                // Right TRIGGER shoots, at table power for the measured range.
                 spinForward = true;
             }
 
