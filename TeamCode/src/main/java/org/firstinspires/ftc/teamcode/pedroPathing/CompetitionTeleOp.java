@@ -762,10 +762,23 @@ public class CompetitionTeleOp extends OpMode {
         } catch (Exception ignored) { }
     }
 
+    /**
+     * The encoder lives on turretShootMotor2, which is the B motor, and B is driven with the
+     * opposite sign, so its velocity reads negative. Prefer B, fall back to A, and use magnitude.
+     */
+    private double encoderMotorRpm() {
+        if (shooterB instanceof DcMotorEx) {
+            return Math.abs(((DcMotorEx) shooterB).getVelocity()) * 60.0 / SHOOTER_MOTOR_CPR;
+        }
+        if (shooterA instanceof DcMotorEx) {
+            return Math.abs(((DcMotorEx) shooterA).getVelocity()) * 60.0 / SHOOTER_MOTOR_CPR;
+        }
+        return 0;
+    }
+
     /** Raw motor-shaft RPM, before the flywheel gearing. Sanity-check the ratio with this. */
     private double actualShooterMotorRpm() {
-        if (!(shooterA instanceof DcMotorEx)) return 0;
-        return ((DcMotorEx) shooterA).getVelocity() * 60.0 / SHOOTER_MOTOR_CPR;
+        return encoderMotorRpm();
     }
 
     /**
@@ -773,9 +786,7 @@ public class CompetitionTeleOp extends OpMode {
      * ticks/s -> motor rev/s (÷ CPR) -> wheel rev/s (× SHOOTER_WHEEL_PER_MOTOR) -> RPM.
      */
     private double actualShooterRpm() {
-        if (!(shooterA instanceof DcMotorEx)) return 0;
-        double ticksPerSec = ((DcMotorEx) shooterA).getVelocity();
-        return ticksPerSec * 60.0 / SHOOTER_MOTOR_CPR * SHOOTER_WHEEL_PER_MOTOR;
+        return encoderMotorRpm() * SHOOTER_WHEEL_PER_MOTOR;
     }
 
     /**
