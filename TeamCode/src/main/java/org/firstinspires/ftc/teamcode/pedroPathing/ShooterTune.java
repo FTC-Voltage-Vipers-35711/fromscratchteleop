@@ -14,19 +14,22 @@ import com.qualcomm.robotcore.hardware.DcMotorEx;
 import java.util.List;
 
 /**
- * Shooter Tune — find the flywheel power that actually reaches the goal, at whatever distance
- * the robot is standing.
+ * Shooter Tune — find the flywheel power that puts the disc in the goal at a measured distance,
+ * then log the row that goes into {@link ShooterCalc#TABLE}.
  *
- *   right trigger (hold) = spin at the set power
- *   left stick Y         = set power (coarse)
- *   dpad up / down       = 1 % trim
- *   A                    = record this (distance, power, rpm) point to logcat
- *   right bumper         = reverse (clear a jam)
+ *   right bumper (hold) .. spin at the set power
+ *   right trigger (hold) . reverse (clear a jam)
+ *   left trigger (hold) .. feed
+ *   left bumper .......... feed reverse
+ *   dpad up / down ....... power +/- TRIM_STEP
+ *   left stick Y ......... coarse power
+ *   X .................... load the table power for the current range (good starting point)
+ *   Y .................... switch blue / red hive tags
+ *   A .................... log the row: SHOOTER_TUNE {distance, power} rpm=..
  *
- * Distance comes from the hive tags 38/39 via DIST_K. Fire a ball, watch where it lands,
- * adjust, fire again. When it goes in, press A and the line SHOOTER_TUNE appears in logcat
- * with the distance and power — then the table can be filled from measurements instead of
- * guesses.
+ * The distance comes from the hive tags through {@link ShooterCalc#distanceFromArea}. Fire, watch
+ * where it lands, trim, fire again. When it goes in, press A: the logged pair is already in
+ * {@code {distance_in, power}} form and can be pasted into the table as-is.
  */
 @Configurable
 @TeleOp(name = "Shooter Tune", group = "Vision")
@@ -34,27 +37,29 @@ public class ShooterTune extends OpMode {
 
     public static String LIMELIGHT_NAME = "limelight";
     public static int PIPELINE = 1;
-    /** Blue hive tags, same pair the TeleOp uses. */
-    public static int[] HIVE_TAGS = {38, 39};
-    public static double STICK_STEP = 0.004;      // power per loop at full stick
-    public static double TRIM_STEP = 0.01;        // dpad
+    /** Hive tags for the selected alliance; Y switches. */
+    public static int[] HIVE_TAGS = CompetitionTeleOp.BLUE_HIVE_TAGS;
+    public static double TRIM_STEP = 0.01;         // dpad
+    public static double STICK_STEP = 0.004;       // power per loop at full stick
+    public static double TRIM_REPEAT_MS = 90;
     public static double MAX_POWER = 1.0;
     public static boolean VOLTAGE_COMP = true;
     public static double NOMINAL_VOLTAGE = 13.0;
-    /** Feeder: left trigger runs the intake, left bumper reverses it. */
-    public static double INTAKE_POWER = 1.0;
+    public static double REVERSE_POWER = -0.5;
+    public static double FEED_POWER = 1.0;
+    public static double REVERSE_FEED_POWER = -0.6;
     public static double TRIGGER_DEADBAND = 0.1;
 
     private Limelight3A limelight;
-    private DcMotor shooterA, shooterB;
-    private DcMotor intake;
+    private DcMotor shooterA, shooterB, intake;
 
-    private double power = 0.3;
+    private double power = 0.6;
+    private double applied;                 // what the wheel actually got this loop
     private double range = -1;
     private double hiveTa;
     private int tagCount;
     private double batteryVoltage = 12.5;
-    private long lastLogMs;
+    private long lastTrimMs, lastLogMs;
 
     @Override
     public void init() {
@@ -83,9 +88,7 @@ public class ShooterTune extends OpMode {
 
         for (String name : hardwareMap.getAllNames(DcMotor.class)) {
             if (name.toLowerCase().contains("intake")) {
-                try {
-                    intake = hardwareMap.get(DcMotor.class, name);
-                } catch (Exception ignored) { }
+                try { intake = hardwareMap.get(DcMotor.class, name); } catch (Exception ignored) { }
                 break;
             }
         }
@@ -100,59 +103,81 @@ public class ShooterTune extends OpMode {
 
     @Override
     public void loop() {
-        if (gamepad1.dpad_up) power += TRIM_STEP;
-        if (gamepad1.dpad_down) power -= TRIM_STEP;
+        readHive();
+        readBattery();
+
+        // ---- power ----
+        long nowMs = System.currentTimeMillis();
+        boolean up = gamepad1.dpad_up, down = gamepad1.dpad_down;
+        if (up || down) {
+            boolean edge = gamepad1.dpadUpWasPressed() || gamepad1.dpadDownWasPressed();
+            if (edge || nowMs - lastTrimMs > TRIM_REPEAT_MS) {
+                power += up ? TRIM_STEP : -TRIM_STEP;
+                lastTrimMs = nowMs;
+            }
+        }
         power += -gamepad1.left_stick_y * STICK_STEP;
         power = clamp(power, 0, MAX_POWER);
 
-        double applied = 0;
-        if (gamepad1.right_trigger > 0.1) {
-            applied = -0.5;                      // trigger = reverse now
-        } else if (gamepad1.right_bumper) {
-            applied = power;                     // bumper = spin the shot way
+        if (gamepad1.xWasPressed()) {
+            double fromTable = ShooterCalc.powerForDistance(range);
+            if (!Double.isNaN(fromTable)) power = clamp(fromTable, 0, MAX_POWER);
         }
+        if (gamepad1.yWasPressed()) {
+            HIVE_TAGS = java.util.Arrays.equals(HIVE_TAGS, CompetitionTeleOp.BLUE_HIVE_TAGS)
+                    ? CompetitionTeleOp.RED_HIVE_TAGS
+                    : CompetitionTeleOp.BLUE_HIVE_TAGS;
+            hiveTa = 0;                       // forget the old hive's area
+            range = -1;
+        }
+
+        // ---- wheel ----
+        applied = 0;
+        if (gamepad1.right_trigger > TRIGGER_DEADBAND) applied = REVERSE_POWER;
+        else if (gamepad1.right_bumper) applied = power;
+
+        double scaled = VOLTAGE_COMP && batteryVoltage > 10
+                ? clamp(applied * NOMINAL_VOLTAGE / batteryVoltage, -1, 1) : applied;
+        double p = LimelightAim.SHOOTER_INVERT ? -scaled : scaled;
+        if (shooterA != null) shooterA.setPower(p);
+        if (shooterB != null) shooterB.setPower(LimelightAim.SHOOTER_B_REVERSED ? -p : p);
+
+        // ---- feeder ----
+        double feed = 0;
+        if (gamepad1.left_bumper) feed = REVERSE_FEED_POWER;
+        else if (gamepad1.left_trigger > TRIGGER_DEADBAND) feed = FEED_POWER * gamepad1.left_trigger;
+        if (intake != null) intake.setPower(feed);
+
+        // ---- record ----
+        if (gamepad1.aWasPressed()) {
+            Log.i("SHOOTER_TUNE", String.format("{%.0f, %.2f},  // rpm=%.0f tags=%d V=%.1f",
+                    range, power, wheelRpm(), tagCount, batteryVoltage));
+        }
+
+        telemetry.addData("range in", "%.1f", range);
+        telemetry.addData("hive ta / tags", String.format("%.5f / %d", hiveTa, tagCount));
+        telemetry.addData("set power", "%.2f", power);
+        telemetry.addData("wheel output", "%.2f (%.0f rpm)", applied, wheelRpm());
+        telemetry.addData("feeder", "%.2f", feed);
+        telemetry.addData("battery", "%.1f V -> %.2f", batteryVoltage, scaled);
+        telemetry.addData("table power here", "%.2f", ShooterCalc.powerForDistance(range));
+        telemetry.addLine("RB=spin RT=reverse LT=feed LB=feed rev dpad=trim X=table Y=alliance A=log");
+        telemetry.update();
+
+        // Trace once a second so the calibration can be read from the laptop.
+        if (nowMs - lastLogMs > 1000) {
+            lastLogMs = nowMs;
+            Log.i("SHOOTER_RANGE", String.format("range=%.1f ta=%.5f tags=%d DIST_K=%.2f power=%.2f rpm=%.0f V=%.1f",
+                    range, hiveTa, tagCount, ShooterCalc.DIST_K, applied, wheelRpm(), batteryVoltage));
+        }
+    }
+
+    private void readBattery() {
         try {
             if (hardwareMap.voltageSensor != null && hardwareMap.voltageSensor.iterator().hasNext()) {
                 batteryVoltage = hardwareMap.voltageSensor.iterator().next().getVoltage();
             }
         } catch (Exception ignored) { }
-        double scaled = VOLTAGE_COMP && batteryVoltage > 10
-                ? clamp(applied * NOMINAL_VOLTAGE / batteryVoltage, -1, 1)
-                : applied;
-        double p = LimelightAim.SHOOTER_INVERT ? -scaled : scaled;
-        if (shooterA != null) shooterA.setPower(p);
-        if (shooterB != null) shooterB.setPower(LimelightAim.SHOOTER_B_REVERSED ? -p : p);
-
-        readHive();
-
-        if (gamepad1.aWasPressed()) {
-            Log.i("SHOOTER_TUNE", String.format("d=%.1f power=%.2f rpm=%.0f tags=%d", range, applied, rpm(), tagCount));
-        }
-
-        telemetry.addData("range in", range);
-        telemetry.addData("hive ta", hiveTa);
-        telemetry.addData("hive tags seen", tagCount);
-        double intakePower = 0;
-        if (gamepad1.left_bumper) intakePower = -0.6;
-        else if (gamepad1.left_trigger > TRIGGER_DEADBAND) intakePower = INTAKE_POWER * gamepad1.left_trigger;
-        if (intake != null) intake.setPower(intakePower);
-
-        telemetry.addData("feeder power", intakePower);
-        telemetry.addData("set power", power);
-        telemetry.addData("applied", applied);
-        telemetry.addData("battery V / scaled", String.format("%.1f -> %.2f", batteryVoltage, scaled));
-        telemetry.addData("rpm", rpm());
-        telemetry.addData("dist K", ShooterCalc.DIST_K);
-        telemetry.addLine("RB=spin  LT=feed  LB=feed reverse  stick=power  A=record  RT=wheel reverse");
-        telemetry.update();
-
-        // Range/K trace once a second, so the laptop can read the calibration off logcat.
-        long nowMs = System.currentTimeMillis();
-        if (nowMs - lastLogMs > 1000) {
-            lastLogMs = nowMs;
-            Log.i("SHOOTER_RANGE", String.format("range=%.1f ta=%.5f tags=%d DIST_K=%.2f power=%.2f rpm=%.0f V=%.1f",
-                    range, hiveTa, tagCount, ShooterCalc.DIST_K, applied, rpm(), batteryVoltage));
-        }
     }
 
     private void readHive() {
@@ -175,9 +200,13 @@ public class ShooterTune extends OpMode {
         range = ShooterCalc.distanceFromArea(hiveTa);
     }
 
-    private double rpm() {
-        if (!(shooterA instanceof DcMotorEx)) return 0;
-        return ((DcMotorEx) shooterA).getVelocity() * 60.0 / 6000.0;   // raw, roughly normalised
+    /** Wheel RPM from the motor encoder: ticks/s -> motor rev/s -> wheel rev/s -> RPM. */
+    private double wheelRpm() {
+        DcMotor enc = shooterB != null ? shooterB : shooterA;   // B is the motor with the encoder
+        if (!(enc instanceof DcMotorEx)) return 0;
+        double ticks = Math.abs(((DcMotorEx) enc).getVelocity());
+        double motorRpm = ticks * 60.0 / CompetitionTeleOp.SHOOTER_MOTOR_CPR;
+        return motorRpm * CompetitionTeleOp.SHOOTER_WHEEL_PER_MOTOR;
     }
 
     private static double clamp(double v, double lo, double hi) {

@@ -30,8 +30,10 @@ import java.util.List;
  *
  * Operator (gamepad 2), or gamepad 1 for a single-pad run:
  *   left trigger .......... intake                  left bumper ......... intake reverse
- *   right trigger ......... shoot (RPM from Limelight range)   right bumper ... flywheel reverse
+ *   right bumper (hold) ... spin the flywheel at the table power for the measured range
+ *   right trigger ......... flywheel reverse (clear a jam)
  *   dpad left / right ..... turret override too
+ *   dpad up / down ........ live shot power trim (0.004 per press)
  *   A / B ................. the same movement-only / shooting-only toggles
  *   X ..................... turret rate calibration: spin at TURRET_CAL_POWER for
  *                           TURRET_CAL_SECONDS and log TURRET_CAL rate=.. deg/s.
@@ -175,14 +177,6 @@ public class CompetitionTeleOp extends OpMode {
     public static double SHOOTER_KI = 0.4;
     public static double SHOOTER_KD = 0.0;
     public static double SHOOTER_KF = 13.7;   // 32767 / ~2400 ticks/s measured at full power
-
-    /** Hands-off: when the turret is on the hive and a range exists, spin the flywheel alone. */
-    public static boolean AUTO_SHOOT = true;
-    /** Extra aim margin allowed before auto-shooting, degrees. */
-    public static double AUTO_SHOOT_AIM_MARGIN = 1.0;
-    /** Distance is only trusted inside this window, inches. */
-    public static double SHOOT_RANGE_MIN_IN = 15;
-    public static double SHOOT_RANGE_MAX_IN = 160;
 
     // ---- Live shot trim: dpad up = too short (more power), dpad down = too much ----
     /** Small on purpose: this is the final fraction of a percent of a shot. */
@@ -407,7 +401,6 @@ public class CompetitionTeleOp extends OpMode {
             lastTrimMs = trimNow;
         }
         if (gamepad1.leftStickButtonWasPressed()) shotPowerTrim = 0;
-        if (gamepad2.yWasPressed()) AUTO_SHOOT = !AUTO_SHOOT;
         if (gamepad1.leftStickButtonWasPressed() || gamepad2.leftStickButtonWasPressed()) {
             aim.reset();
             aim.zeroAngle();          // turret must be parked backwards when this is pressed
@@ -578,11 +571,7 @@ public class CompetitionTeleOp extends OpMode {
                 // Right TRIGGER reverses the flywheel now (clear a jam).
                 shooterPower = SHOOTER_REVERSE_POWER;
             } else if (gamepad1.right_bumper || gamepad2.right_bumper) {
-                // Right BUMPER spins the shot direction.
-                spinForward = true;
-            } else if (AUTO_SHOOT && rangeReady
-                    && range >= SHOOT_RANGE_MIN_IN && range <= SHOOT_RANGE_MAX_IN) {
-                // Hands-off: the wheel spins as soon as the range is known.
+                // Right BUMPER spins the shot direction, at table power for the measured range.
                 spinForward = true;
             }
 
@@ -658,7 +647,6 @@ public class CompetitionTeleOp extends OpMode {
         telemetry.addData("flywheel mode", encoderFeedback ? "closed loop" : "OPEN LOOP (no encoder feedback)");
         telemetry.addData("battery V", String.format("%.1f  (shot scaled from %.1f V)", batteryVoltage, SHOOTER_NOMINAL_VOLTAGE));
         telemetry.addData("shooter motors", shooterNames());
-        telemetry.addData("auto shoot (pad2 Y)", AUTO_SHOOT);
         telemetry.addData("DIST_K", ShooterCalc.DIST_K);
         telemetry.addData("dist K", ShooterCalc.DIST_K);
         telemetry.addData("shooter power", shooterPower);
