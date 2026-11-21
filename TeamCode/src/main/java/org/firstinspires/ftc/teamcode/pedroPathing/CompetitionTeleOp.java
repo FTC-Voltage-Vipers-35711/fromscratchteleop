@@ -1057,7 +1057,29 @@ public class CompetitionTeleOp extends OpMode {
         ffPower = clamp(FF_SIGN * wantRate / TURRET_RATE_DEG_PER_SEC, -FF_MAX_POWER, FF_MAX_POWER);
     }
 
+    /** Full power until the wheel is this far below the target, then closed loop takes over. */
+    public static boolean SPINUP_BOOST = true;
+    public static double SPINUP_BOOST_RPM = 350;
+    /** Sentinel key meaning "last thing sent was the boost". */
+    private static final double BOOST_KEY = -999;
+
     private void setShooterSpeed(double power, double rpm) {
+        // From a standstill the REV velocity loop accelerates gently. Drive full power until the
+        // wheel is within SPINUP_BOOST_RPM of the target - that is torque-limited, not loop-limited,
+        // so the shot is ready about twice as fast - then hand over to closed loop to settle.
+        if (rpm > 0 && SPINUP_BOOST) {
+            double measured = Math.abs(actualShooterRpm());
+            if (measured < rpm - SPINUP_BOOST_RPM) {
+                if (lastShooterPower != BOOST_KEY) {
+                    lastShooterPower = BOOST_KEY;
+                    double p = LimelightAim.SHOOTER_INVERT ? -1 : 1;
+                    if (shooterA != null) shooterA.setPower(p);
+                    if (shooterB != null) shooterB.setPower(LimelightAim.SHOOTER_B_REVERSED ? -p : p);
+                    lastShooterTargetRpm = rpm;
+                }
+                return;
+            }
+        }
         double key = rpm > 0 ? 10000 + Math.round(rpm / 10.0) * 10 : power;
         if (key == lastShooterPower) return;
         lastShooterPower = key;

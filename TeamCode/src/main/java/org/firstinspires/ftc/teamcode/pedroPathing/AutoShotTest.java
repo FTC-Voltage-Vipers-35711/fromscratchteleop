@@ -55,6 +55,9 @@ public class AutoShotTest extends OpMode {
     public static double MIN_RPM = 1500;
     public static double MAX_RPM = 3400;
     public static double REVERSE_POWER = -0.5;
+    /** Full power until the wheel is this far below the target, then closed loop takes over. */
+    public static boolean SPINUP_BOOST = true;
+    public static double SPINUP_BOOST_RPM = 350;
     public static boolean VOLTAGE_COMP = true;
     public static double NOMINAL_VOLTAGE = 13.0;
 
@@ -311,6 +314,12 @@ public class AutoShotTest extends OpMode {
 
     /** Closed loop on the motor encoder: wheel rpm -> motor rpm -> motor ticks/s. */
     private void setWheelRpm(double rpm) {
+        // The velocity loop accelerates gently from a standstill. Until the wheel is close to the
+        // target, drive full power: that is torque-limited, not loop-limited, so spin-up is quick.
+        if (SPINUP_BOOST && wheelRpm() < rpm - SPINUP_BOOST_RPM) {
+            setWheelPower(1.0);
+            return;
+        }
         lastWheelPower = 0;
         double motorRpm = rpm / Math.max(0.01, CompetitionTeleOp.SHOOTER_WHEEL_PER_MOTOR);
         double ticks = motorRpm * CompetitionTeleOp.SHOOTER_MOTOR_CPR / 60.0;
