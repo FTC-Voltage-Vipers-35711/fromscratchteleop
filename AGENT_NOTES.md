@@ -83,6 +83,26 @@ BLUE_HIVE_TAGS   {38,39,40,41,42,43,44,45}
 RED_HIVE_TAGS    {30,31,32,33,34}
 ```
 
+**Flywheel encoder measured 2026-11-20** (Shooter Test, 12.9 V pack, 28 CPR read through
+`turretShootMotor2`):
+
+```
+power   ticks/s   motor rpm   wheel rpm (x0.667)
+0.25     940         2014         1343
+0.50    1200         2571         1714
+1.00    2380-2400    5100-5143    3400-3429
+```
+
+Linear to within 1 %: `motor rpm = 5143 x power`, `wheel rpm = 3430 x power`. That is 86 % of a
+13.7:1 goBILDA's motor-shaft no-load speed at full power, so **28 CPR on the motor shaft is the
+right convention**. The old note "expect 435 rpm at full power" was wrong: 435 is the gearbox
+OUTPUT speed, not what this encoder reads. Constants updated to match
+(`SHOOTER_RPM_AT_FULL_POWER 3430`, `SHOOTER_MAX_RPM 3500`, `SHOOTER_KF 13.7`).
+
+Watch the battery: one 9 s hold at 25 % dragged the pack 12.3 -> 10.9 V and the wheel from 2314
+to 1671 rpm in the same hold. Recharged, it rests at 13.4 V. Charge before measuring shots or the
+table bakes in sag.
+
 ---
 
 ## 5. Known wrong right now

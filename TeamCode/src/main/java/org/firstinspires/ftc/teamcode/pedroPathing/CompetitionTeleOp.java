@@ -156,8 +156,8 @@ public class CompetitionTeleOp extends OpMode {
     public static double SHOOTER_WHEEL_PER_MOTOR = 2.0 / 3.0;
     /** Closed-loop flywheel speed. Auto-disables when the encoders report nothing. */
     public static boolean SHOOTER_USE_ENCODER = true;
-    /** Fraction of full power the flywheel gets at SHOOTER_MAX_RPM (open-loop fallback). */
-    public static double SHOOTER_RPM_AT_FULL_POWER = 440;
+    /** Open-loop fallback: measured wheel RPM at full power, used for power = rpm / this. */
+    public static double SHOOTER_RPM_AT_FULL_POWER = 3430;   // 2026-11-20 measured 3429 at 12.9 V
 
     /**
      * No encoder means no RPM control, so the shot is only repeatable if power is corrected for
@@ -168,13 +168,13 @@ public class CompetitionTeleOp extends OpMode {
     public static double SHOOTER_NOMINAL_VOLTAGE = 13.0;
     public static double SHOOTER_MIN_VOLTAGE = 10.0;   // below this, stop trusting the scale
     /** Sanity clamp so a bad range cannot command a silly speed. */
-    public static double SHOOTER_MAX_RPM = 6000;
+    public static double SHOOTER_MAX_RPM = 3500;   // measured wheel ceiling is ~3430
 
     // ---- Flywheel velocity loop (REV hub defaults are too soft for a wheel) ----
     public static double SHOOTER_KP = 12.0;
     public static double SHOOTER_KI = 0.4;
     public static double SHOOTER_KD = 0.0;
-    public static double SHOOTER_KF = 12.7;   // ~32767 / max ticks per second when tuned right
+    public static double SHOOTER_KF = 13.7;   // 32767 / ~2400 ticks/s measured at full power
 
     /** Hands-off: when the turret is on the hive and a range exists, spin the flywheel alone. */
     public static boolean AUTO_SHOOT = true;
