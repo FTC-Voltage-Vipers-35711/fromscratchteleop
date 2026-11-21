@@ -36,6 +36,9 @@ public final class ShooterCalc {
     public static double DIST_K = 3.57;
     public static double DIST_K_RED = 3.20;
 
+    /** Closest range the shooter can actually score from, inches. Below this it does not matter. */
+    public static double SHOT_MIN_RANGE_IN = 45;
+
     // ---- Fixed hood geometry ----
     /** Hood angle above horizontal, degrees. Measure once; it does not move. */
     public static double HOOD_ANGLE_DEG = 45;
@@ -53,14 +56,15 @@ public final class ShooterCalc {
      * Measured shots from the real robot: { distance_in, wheel_rpm }.
      * RPM, not power: open-loop power drifted ~20 % between sessions (belt slip, motor heat,
      * load), so the flywheel runs closed loop on the encoder and the table holds speed instead.
-     * Rows are still the old power guesses converted at 3430 rpm per unit of power (24/48/72/96)
-     * and stay monotonic; replace them with measured RPM rows as they are shot.
+     *
+     * The band starts at SHOT_MIN_RANGE_IN (45): inside that, no flywheel speed reliably reaches
+     * the hive, so there is nothing to tune there and rows below it are wasted effort.
+     * Current rows are the old power guesses evaluated on the same curve, still PLACEHOLDERS.
      */
     public static double[][] TABLE = {
-            {24, 1540},
-            {48, 2060},
-            {72, 2570},
-            {96, 3090},
+            {45, 1995},
+            {60, 2315},
+            {80, 2743},
     };
 
     /** Flywheel power at a given distance from the measured table. NaN when unset. */

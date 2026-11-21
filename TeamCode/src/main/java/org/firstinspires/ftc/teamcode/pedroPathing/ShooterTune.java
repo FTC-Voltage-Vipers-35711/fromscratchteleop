@@ -174,7 +174,8 @@ public class ShooterTune extends OpMode {
                 settled ? ", settled" : ", spinning up");
         telemetry.addData("feeder", "%.2f", feed);
         telemetry.addData("battery", "%.1f V -> %.2f", batteryVoltage, scaled);
-        telemetry.addData("table rpm here", "%.0f", ShooterCalc.rpmForDistance(range));
+        telemetry.addData("table rpm here", "%.0f%s", ShooterCalc.rpmForDistance(range),
+                range > 0 && range < ShooterCalc.SHOT_MIN_RANGE_IN ? "   TOO CLOSE (<45, will not score)" : "");
         telemetry.addLine("RT=spin RB=reverse LT=feed LB=feed rev dpad=trim X=table A=log");
         telemetry.update();
 
