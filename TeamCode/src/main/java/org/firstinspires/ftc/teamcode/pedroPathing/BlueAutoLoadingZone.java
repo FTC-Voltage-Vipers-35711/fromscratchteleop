@@ -1,0 +1,17 @@
+package org.firstinspires.ftc.teamcode.pedroPathing;
+
+import com.qualcomm.robotcore.eventloop.opmode.Autonomous;
+
+/** BLUE, loading-zone spawn: the red waypoints mirrored across the field centre line. */
+@Autonomous(name = "Blue Auto (Loading Zone)", group = "Autonomous")
+public class BlueAutoLoadingZone extends AutoPathBase {
+    @Override protected boolean isBlue() { return true; }
+    @Override protected String autoName() { return "Blue Loading Zone"; }
+    @Override protected double[][] waypoints() {
+        return new double[][]{
+                {61, 132, 270},
+                {61, 120, 270},
+                {14, 120, 180},
+        };
+    }
+}
