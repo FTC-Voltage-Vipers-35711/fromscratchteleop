@@ -62,9 +62,9 @@ public final class ShooterCalc {
      * Current rows are the old power guesses evaluated on the same curve, still PLACEHOLDERS.
      */
     public static double[][] TABLE = {
-            {45, 1995},   // PLACEHOLDER (old curve)
-            {60, 2315},   // PLACEHOLDER (old curve)
-            {79, 2820},   // MEASURED 2026-11-21: 15 makes at tape 72 / reported 78-80, 0.77 power, 2738-2882 rpm
+            {45, 2470},   // EXTRAPOLATED from the two measured rows (10 rpm/in), near end is geometry-marginal
+            {60, 2625},   // MEASURED 2026-11-21: 10 makes at reported 60-61, 0.70 power, 2543-2657 rpm
+            {79, 2820},   // MEASURED 2026-11-21: 15 makes at tape 72 / reported 78-80, 0.77 power, 2738-2882
     };
 
     /** Flywheel power at a given distance from the measured table. NaN when unset. */
