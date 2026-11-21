@@ -33,7 +33,7 @@ public class AutoShotTest extends OpMode {
     // ---- Limelight / red hive only ----
     public static String LIMELIGHT_NAME = "limelight";
     public static int PIPELINE = 1;
-    public static int[] HIVE_TAGS = {30, 31, 32, 33};   // red hive; aim at the MIDPOINT of these
+    public static int[] HIVE_TAGS = {30, 31, 32, 33, 34, 35, 36, 37};   // red hive, both pairs; aim at the MIDPOINT
     public static double MAX_STALE_MS = 150;
     /** Smoothing on the measured range so the wheel cannot chase a one-frame jump. */
     public static double RANGE_FILTER = 0.25;

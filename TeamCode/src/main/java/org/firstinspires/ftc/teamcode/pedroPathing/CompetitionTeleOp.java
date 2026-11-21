@@ -14,41 +14,40 @@ import org.firstinspires.ftc.robotcore.external.navigation.CurrentUnit;
 import java.util.List;
 
 /**
- * Competition TeleOp.
+ * Competition TeleOp — the shared engine behind RedTeleOp and BlueTeleOp.
  *
- * Two gamepads, as assigned on the Driver Station:
- *   gamepad 1 (driver)   = START + A   (PS4/REV pad: Options + Cross)
- *   gamepad 2 (operator) = START + B   (PS4/REV pad: Options + Circle)
+ * TWO GAMEPADS, SPLIT BY JOB (this is deliberate; do not re-merge them):
+ *   gamepad 1 = OPERATOR (shooting only)   START + A   (PS4 pad: Options + Cross)
+ *   gamepad 2 = DRIVER   (movement only)   START + B   (PS4 pad: Options + Circle)
  *
- * Driver (gamepad 1):
- *   left stick ............ forward / strafe        right stick X ....... turn
- *   dpad left / right ..... turret manual override  (auto-aim whenever a tag is visible)
- *   A ..................... speed DOWN   100% -> 50% -> 10% -> 100%   (M2 by default)
- *   B ..................... speed UP      10% -> 50% -> 100% -> 10%   (M1 by default)
+ * If a pad is unplugged it must be re-designated on the Driver Station (START + A / START + B),
+ * and its sticks must be centred while it connects or the neutral calibration is wrong.
+ *
+ * Operator (gamepad 1) — turret, shooter, intake. No driving.
+ *   right bumper (hold) ... shoot: flywheel at the table rpm for the measured range
+ *   right trigger ......... flywheel reverse (clear a jam)
+ *   left trigger .......... intake                  left bumper ......... intake reverse
+ *   dpad down / up ........ shot trim: down = too short = more rpm, up = too long
+ *   dpad left / right ..... turret manual jog (auto aim otherwise)
+ *   left stick click ...... re-zero turret angle (park it pointing backwards first)
+ *   A ..................... turret rate calibration (1 s spin, logs TURRET_CAL rate=deg/s)
  *   Y ..................... movement-only mode (mechanisms off)
  *   X ..................... shooting-only mode (drivetrain off)
  *
- * Operator (gamepad 2), or gamepad 1 for a single-pad run:
- *   left trigger .......... intake                  left bumper ......... intake reverse
- *   right bumper (hold) ... spin the flywheel at the table power for the measured range
- *   right trigger ......... flywheel reverse (clear a jam)
- *   dpad left / right ..... turret override too
- *   dpad down / up ........ live shot trim: down = too short = more power
- *   A / B ................. the same movement-only / shooting-only toggles
- *   X ..................... turret rate calibration: spin at TURRET_CAL_POWER for
- *                           TURRET_CAL_SECONDS and log TURRET_CAL rate=.. deg/s.
- *                           Needs a tag in view; stand still and let it finish.
+ * Driver (gamepad 2) — movement only. No shooting, no turret.
+ *   left stick ............ forward / strafe        right stick X ....... turn
+ *   A ..................... speed DOWN   100% -> 50% -> 10% -> 100%
+ *   B ..................... speed UP      10% -> 50% -> 100% -> 10%
  *
  * Speed paddles scale the drivetrain only, never the turret, intake or flywheel.
  *
  * The REV USB PS4 Compatible Gamepad's M1/M2 buttons are NOT separate buttons: they report as
- * whatever they are remapped to, and by default M1 = Circle (b) and M2 = Cross (a). That is why
- * the mode toggles live on Y/X here. If you remap M1/M2 to D-pad up/down instead, set
- * PADDLES_ARE_DEFAULT_M_BUTTONS = false and they will be read from dpad_up / dpad_down.
+ * whatever they are remapped to, and by default M1 = Circle (b) and M2 = Cross (a). If you remap
+ * M1/M2 to D-pad up/down instead, set PADDLES_ARE_DEFAULT_M_BUTTONS = false.
+
  */
 @Configurable
-@TeleOp(name = "Competition TeleOp", group = "Main")
-public class CompetitionTeleOp extends OpMode {
+public class CompetitionTeleOp extends OpMode {   // engine only: RedTeleOp / BlueTeleOp are the entries
 
     // ---- Limelight ----
     public static String LIMELIGHT_NAME = "limelight";
@@ -128,8 +127,8 @@ public class CompetitionTeleOp extends OpMode {
     public static ShootMode SHOOT_MODE = ShootMode.RANGE_TABLE;
 
     /** Hive tags used for the distance and the aim midpoint. */
-    public static int[] BLUE_HIVE_TAGS = {38, 39, 40, 41, 42, 43, 44, 45};   // blue 2026-11-18
-    public static int[] RED_HIVE_TAGS = {30, 31, 32, 33};   // red hive (aim/range midpoint of these)
+    public static int[] BLUE_HIVE_TAGS = {38, 39, 40, 41, 42, 43, 44, 45};   // 38-41 one side, 42-45 the other
+    public static int[] RED_HIVE_TAGS = {30, 31, 32, 33, 34, 35, 36, 37};    // 30-33 one side, 34-37 the other
     public enum Alliance { BLUE, RED }
     public static Alliance ALLIANCE = Alliance.BLUE;            // blue loading zone start
     /** If no alliance tag is in view, still lock onto whatever AprilTag is there. */
@@ -139,7 +138,8 @@ public class CompetitionTeleOp extends OpMode {
     /** Keep aiming at the chosen tag this long after it leaves the frame. */
     public static double LOCK_MS = 2000;
     /** Average every visible tag in the set, so the aim sits between them. */
-    public static boolean AIM_AVERAGE_TAGS = false;   // lock one tag; averaging flapped between hives
+    /** Average every visible tag in the set, so the aim sits between the hive's tag pairs. */
+    public static boolean AIM_AVERAGE_TAGS = true;
     public static int[] HIVE_TAGS = BLUE_HIVE_TAGS;
     /** Aim at the midpoint of the two hive tags instead of one of them. */
     public static boolean AIM_HIVE_MIDPOINT = true;    // average the visible hive tags
@@ -379,31 +379,31 @@ public class CompetitionTeleOp extends OpMode {
         if (follower != null) follower.update();
 
         // Shot in progress: the wheel is being driven by the right bumper.
-        boolean shotHeld = gamepad1.right_bumper || gamepad2.right_bumper;
+        boolean shotHeld = gamepad1.right_bumper;
 
-        boolean mechInput = gamepad1.right_trigger > TRIGGER_DEADBAND || gamepad2.right_trigger > TRIGGER_DEADBAND
-                || gamepad1.left_trigger > TRIGGER_DEADBAND || gamepad2.left_trigger > TRIGGER_DEADBAND
-                || gamepad1.right_bumper || gamepad2.right_bumper || gamepad1.left_bumper || gamepad2.left_bumper
-                || gamepad1.dpad_left || gamepad2.dpad_left || gamepad1.dpad_right || gamepad2.dpad_right;
+        boolean mechInput = gamepad1.right_trigger > TRIGGER_DEADBAND
+                || gamepad1.left_trigger > TRIGGER_DEADBAND
+                || gamepad1.right_bumper || gamepad1.left_bumper
+                || gamepad1.dpad_left || gamepad1.dpad_right;
         if (mechInput || lastShooterTargetRpm > 0) lastMechInputMs = System.currentTimeMillis();
         if (mode == Mode.SHOOT_ONLY && System.currentTimeMillis() - lastMechInputMs > SHOOT_ONLY_TIMEOUT_S * 1000) {
             mode = Mode.NORMAL;
         }
 
         // ---- Modes ----
-        if (gamepad1.yWasPressed() || gamepad2.aWasPressed()) {
+        if (gamepad1.yWasPressed()) {
             mode = mode == Mode.MOVE_ONLY ? Mode.NORMAL : Mode.MOVE_ONLY;
         }
-        if (gamepad1.xWasPressed() || gamepad2.bWasPressed()) {
+        if (gamepad1.xWasPressed()) {
             mode = mode == Mode.SHOOT_ONLY ? Mode.NORMAL : Mode.SHOOT_ONLY;
         }
 
         // ---- Live shot trim: dpad DOWN = too short = more power, dpad UP = too high = less ----
         long trimNow = System.currentTimeMillis();
-        boolean upHeld = gamepad1.dpad_up || gamepad2.dpad_up;
-        boolean downHeld = gamepad1.dpad_down || gamepad2.dpad_down;
-        boolean upEdge = gamepad1.dpadUpWasPressed() || gamepad2.dpadUpWasPressed();
-        boolean downEdge = gamepad1.dpadDownWasPressed() || gamepad2.dpadDownWasPressed();
+        boolean upHeld = gamepad1.dpad_up;
+        boolean downHeld = gamepad1.dpad_down;
+        boolean upEdge = gamepad1.dpadUpWasPressed();
+        boolean downEdge = gamepad1.dpadDownWasPressed();
         if (downEdge || (downHeld && trimNow - lastTrimMs > SHOT_TRIM_REPEAT_MS)) {
             shotPowerTrim += SHOT_POWER_TRIM_STEP;
             lastTrimMs = trimNow;
@@ -412,11 +412,11 @@ public class CompetitionTeleOp extends OpMode {
             lastTrimMs = trimNow;
         }
         if (gamepad1.leftStickButtonWasPressed()) shotPowerTrim = 0;
-        if (gamepad1.leftStickButtonWasPressed() || gamepad2.leftStickButtonWasPressed()) {
+        if (gamepad1.leftStickButtonWasPressed()) {
             aim.reset();
             aim.zeroAngle();          // turret must be parked backwards when this is pressed
         }
-        if (gamepad2.xWasPressed() && calPhase == 0 && turret != null) {
+        if (gamepad1.aWasPressed() && calPhase == 0 && turret != null) {
             calPhase = 1;
             calPhaseStartNs = System.nanoTime();
         }
@@ -433,9 +433,9 @@ public class CompetitionTeleOp extends OpMode {
         // ---- Drive ----
         updateExpRamp(driveAllowed);
         double driveScale = speedScale * rampScale;
-        double forward = driveAllowed ? deadband(pick(-gamepad1.left_stick_y, -gamepad2.left_stick_y)) * driveScale : 0;
-        double strafe = driveAllowed ? deadband(pick(-gamepad1.left_stick_x, -gamepad2.left_stick_x)) * driveScale : 0;
-        double turnStick = driveAllowed ? deadband(pick(-gamepad1.right_stick_x, -gamepad2.right_stick_x)) * driveScale : 0;
+        double forward = driveAllowed ? deadband(-gamepad2.left_stick_y) * driveScale : 0;
+        double strafe = driveAllowed ? deadband(-gamepad2.left_stick_x) * driveScale : 0;
+        double turnStick = driveAllowed ? deadband(-gamepad2.right_stick_x) * driveScale : 0;
 
         // Rate is updated every loop: leaving it stale made the D term kick on release.
         double rawRateAll = wrapPi(heading - prevHeading) / Math.max(dt, 1e-3);
@@ -544,9 +544,9 @@ public class CompetitionTeleOp extends OpMode {
                         calPhase = 0;
                     }
                 }
-            } else if (gamepad1.dpad_left || gamepad2.dpad_left) {
+            } else if (gamepad1.dpad_left) {
                 turretPower = aim.manual(-1);
-            } else if (gamepad1.dpad_right || gamepad2.dpad_right) {
+            } else if (gamepad1.dpad_right) {
                 turretPower = aim.manual(1);
             } else if (shotHeld && onTarget) {
                 // Shooting and already pointed at the goal: hold still. The wheel shakes the
@@ -581,7 +581,7 @@ public class CompetitionTeleOp extends OpMode {
         if (!Double.isNaN(wantedRpm)) wantedRpm = clamp(wantedRpm, 0, SHOOTER_MAX_RPM);
         boolean powerMode = SHOOT_MODE == ShootMode.RANGE_POWER;
 
-        double trigger = Math.max(gamepad1.right_trigger, gamepad2.right_trigger);
+        double trigger = gamepad1.right_trigger;
         double shooterPower = 0;
         double targetRpm = 0;
         boolean rangeReady = range > 0 && (powerMode ? !Double.isNaN(tablePower) : !Double.isNaN(wantedRpm));
@@ -591,7 +591,7 @@ public class CompetitionTeleOp extends OpMode {
             if (trigger > TRIGGER_DEADBAND) {
                 // Right TRIGGER reverses the flywheel (clear a jam).
                 shooterPower = SHOOTER_REVERSE_POWER;
-            } else if (gamepad1.right_bumper || gamepad2.right_bumper) {
+            } else if (gamepad1.right_bumper) {
                 // Right BUMPER spins the shot direction, at table power for the measured range.
                 spinForward = true;
             }
@@ -626,12 +626,12 @@ public class CompetitionTeleOp extends OpMode {
         setShooterSpeed(shooterPower, targetRpm);
 
         // ---- Intake ----
-        boolean intakeForward = gamepad1.left_trigger > TRIGGER_DEADBAND || gamepad2.left_trigger > TRIGGER_DEADBAND;
-        boolean intakeReverse = gamepad1.left_bumper || gamepad2.left_bumper;
+        boolean intakeForward = gamepad1.left_trigger > TRIGGER_DEADBAND;
+        boolean intakeReverse = gamepad1.left_bumper;
         double intakePower = 0;
         if (mechAllowed) {
             if (intakeReverse) intakePower = INTAKE_REVERSE_POWER;
-            else if (intakeForward) intakePower = INTAKE_POWER * Math.max(gamepad1.left_trigger, gamepad2.left_trigger);
+            else if (intakeForward) intakePower = INTAKE_POWER * gamepad1.left_trigger;
         }
 
         // ---- Jam protection: too much current for too long cuts the motor entirely ----
@@ -729,12 +729,12 @@ public class CompetitionTeleOp extends OpMode {
 
     /** M1, the right-hand paddle: Circle by default, or D-pad up when remapped. */
     private boolean paddleRightPressed() {
-        return PADDLES_ARE_DEFAULT_M_BUTTONS ? gamepad1.bWasPressed() : gamepad1.dpadUpWasPressed();
+        return PADDLES_ARE_DEFAULT_M_BUTTONS ? gamepad2.bWasPressed() : gamepad2.dpadUpWasPressed();
     }
 
     /** M2, the left-hand paddle: Cross by default, or D-pad down when remapped. */
     private boolean paddleLeftPressed() {
-        return PADDLES_ARE_DEFAULT_M_BUTTONS ? gamepad1.aWasPressed() : gamepad1.dpadDownWasPressed();
+        return PADDLES_ARE_DEFAULT_M_BUTTONS ? gamepad2.aWasPressed() : gamepad2.dpadDownWasPressed();
     }
 
     private void updateTag() {
@@ -761,6 +761,7 @@ public class CompetitionTeleOp extends OpMode {
         hiveTa = 0;
         long nowMs = System.currentTimeMillis();
         double sumTx = 0;
+        double sumTa = 0;
         int n = 0;
         double anySum = 0;
         int anyN = 0;
@@ -773,6 +774,7 @@ public class CompetitionTeleOp extends OpMode {
             if (inSet) {
                 hiveTa = Math.max(hiveTa, t.getTargetArea());
                 sumTx += t.getTargetXDegrees();
+                sumTa += t.getTargetArea();
                 n++;
             }
 
@@ -789,6 +791,7 @@ public class CompetitionTeleOp extends OpMode {
             // Alliance hive has been out of view for a while: lock whatever is there instead of
             // hunting. The delay is what stops it flipping between the red and blue hives.
             sumTx = anySum;
+            sumTa = hiveTa * anyN;      // rough: every tag in frame
             n = anyN;
             for (LLResultTypes.FiducialResult t : tags) hiveTa = Math.max(hiveTa, t.getTargetArea());
         }
@@ -796,7 +799,10 @@ public class CompetitionTeleOp extends OpMode {
         if (AIM_AVERAGE_TAGS && n > 0) {
             tx = sumTx / n;                     // middle of everything visible in the set
             ty = 0;
-            ta = hiveTa;
+            // Mean area, not max: the range should be to the MIDDLE of the hive, so aiming at the
+            // midpoint and shooting at a nearer edge tag's distance would disagree.
+            ta = sumTa / n;
+            hiveTa = ta;
             tagId = -n;                         // negative = averaged over n tags
             lastSeenMs = nowMs;
             haveTag = true;
@@ -986,10 +992,7 @@ public class CompetitionTeleOp extends OpMode {
      */
     private void updateExpRamp(boolean driveAllowed) {
         long now = System.currentTimeMillis();
-        boolean moving = driveAllowed && (Math.abs(gamepad1.left_stick_y) > 0.06
-                || Math.abs(gamepad1.left_stick_x) > 0.06
-                || Math.abs(gamepad1.right_stick_x) > 0.06
-                || Math.abs(gamepad2.left_stick_y) > 0.06
+        boolean moving = driveAllowed && (Math.abs(gamepad2.left_stick_y) > 0.06
                 || Math.abs(gamepad2.left_stick_x) > 0.06
                 || Math.abs(gamepad2.right_stick_x) > 0.06);
 
