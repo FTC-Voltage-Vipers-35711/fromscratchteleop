@@ -178,6 +178,10 @@ public class CompetitionTeleOp extends OpMode {
     public static double SHOOTER_KD = 0.0;
     public static double SHOOTER_KF = 13.7;   // 32767 / ~2400 ticks/s measured at full power
 
+    /** Keep the turret still inside this error band while the shot button is held (vibration noise). */
+    public static double SHOT_HOLD_DEG = 6.0;
+    /** Two tags in frame make the range jump; latch it when the shot starts so speed cannot change. */
+
     // ---- Live shot trim: dpad up = too short (more power), dpad down = too much ----
     /** Small on purpose: this is the final fraction of a percent of a shot. */
     public static double SHOT_POWER_TRIM_STEP = 0.004;
@@ -286,6 +290,8 @@ public class CompetitionTeleOp extends OpMode {
 
     // Mechanism state (only write when it changes)
     private double lastTurretPower = Double.NaN, lastShooterPower = Double.NaN, lastIntakePower = Double.NaN;
+    private boolean shotLatched;
+    private double shotLatchPower, shotLatchRpm, shotLatchTrim = Double.NaN;
 
     /** SHOOT_ONLY is a driver convenience, not a trap: drop back to NORMAL if idle this long. */
     public static double SHOOT_ONLY_TIMEOUT_S = 5.0;
@@ -369,6 +375,9 @@ public class CompetitionTeleOp extends OpMode {
         prevNanos = nowNano;
 
         if (follower != null) follower.update();
+
+        // Shot in progress: the wheel is being driven by the right bumper.
+        boolean shotHeld = gamepad1.right_bumper || gamepad2.right_bumper;
 
         boolean mechInput = gamepad1.right_trigger > TRIGGER_DEADBAND || gamepad2.right_trigger > TRIGGER_DEADBAND
                 || gamepad1.left_trigger > TRIGGER_DEADBAND || gamepad2.left_trigger > TRIGGER_DEADBAND
@@ -488,6 +497,9 @@ public class CompetitionTeleOp extends OpMode {
         // ---- Limelight ----
         updateTag();
 
+        // On target = inside the wider hold band, so flywheel vibration cannot restart the hunt.
+        boolean onTarget = Math.abs(tx - AIM_OFFSET_DEG) <= SHOT_HOLD_DEG;
+
         readBattery();
         updateFeedForward();
         correctPose();
@@ -534,6 +546,11 @@ public class CompetitionTeleOp extends OpMode {
                 turretPower = aim.manual(-1);
             } else if (gamepad1.dpad_right || gamepad2.dpad_right) {
                 turretPower = aim.manual(1);
+            } else if (shotHeld && onTarget) {
+                // Shooting and already pointed at the goal: hold still. The wheel shakes the
+                // camera, and chasing that noise swings the turret off and back.
+                aim.stop();
+                turretPower = 0;
             } else if (USE_FIELD_AIM) {
                 // Odometry points the turret; the camera only trims when it can see the goal.
                 double p = fieldAim.update(follower != null ? follower.getPose() : new com.pedropathing.geometry.Pose(),
@@ -546,7 +563,9 @@ public class CompetitionTeleOp extends OpMode {
             } else {
                 turretPower = 0;          // no search: hold still until a tag comes back
             }
-            if (freshAim && FF_ENABLED && calPhase == 0) turretPower = clamp(turretPower + ffPower, -1, 1);
+            if (freshAim && FF_ENABLED && calPhase == 0 && !(shotHeld && onTarget)) {
+                turretPower = clamp(turretPower + ffPower, -1, 1);
+            }
         }
         setTurretPower(turretPower);
 
@@ -576,13 +595,27 @@ public class CompetitionTeleOp extends OpMode {
             }
 
             if (spinForward) {
-                if (powerMode) {
-                    shooterPower = clamp(tablePower + shotPowerTrim, 0, 1);
-                } else if (!Double.isNaN(wantedRpm)) {
-                    targetRpm = wantedRpm;
-                } else {
-                    shooterPower = SHOOT_FALLBACK_POWER;
+                // Latch the speed when the shot starts, and re-latch only when the trim moves.
+                // Otherwise a second hive tag entering the frame changes the range, the table
+                // power, and the flywheel speed in the middle of a shot.
+                boolean stale = !shotLatched || shotLatchTrim != shotPowerTrim;
+                if (stale) {
+                    shotLatchPower = 0;
+                    shotLatchRpm = 0;
+                    if (powerMode) {
+                        shotLatchPower = clamp(tablePower + shotPowerTrim, 0, 1);
+                    } else if (!Double.isNaN(wantedRpm)) {
+                        shotLatchRpm = wantedRpm;
+                    } else {
+                        shotLatchPower = SHOOT_FALLBACK_POWER;
+                    }
+                    shotLatchTrim = shotPowerTrim;
+                    shotLatched = true;
                 }
+                shooterPower = shotLatchPower;
+                targetRpm = shotLatchRpm;
+            } else {
+                shotLatched = false;
             }
         }
         lastShooterTargetRpm = targetRpm;
@@ -650,6 +683,7 @@ public class CompetitionTeleOp extends OpMode {
         telemetry.addData("DIST_K", ShooterCalc.DIST_K);
         telemetry.addData("dist K", ShooterCalc.DIST_K);
         telemetry.addData("shooter power", shooterPower);
+        telemetry.addData("shot hold", shotHeld && onTarget ? "HOLDING STILL (on target)" : (shotHeld ? "aiming, off target" : "-"));
         telemetry.addData("turret power", turretPower);
         telemetry.addData("aim state", aim.isSearching() ? "SEARCHING" : "TRACKING");
         telemetry.addData("turret angle / limit", String.format("%.0f / +/-%.0f deg%s",

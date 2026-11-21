@@ -35,6 +35,12 @@ public final class FieldAim {
     public static double ANCHOR_MAX_RESIDUAL_DEG = 20;
 
     public static double MIN_RANGE_IN = 15, MAX_RANGE_IN = 200;
+    /**
+     * Re-solve a tag's position only after the robot has moved this far. A stationary robot sits
+     * inside one sighting's 6 in refresh radius, so solving every frame turns range noise into a
+     * slowly wandering tag position - and the turret chases it left and right while parked.
+     */
+    public static double SOLVE_MOVE_IN = 2.0;
     private static final int MAX_SIGHTINGS = 24;
 
     /** One trilateration fit per tag id. */
@@ -54,6 +60,10 @@ public final class FieldAim {
 
     private double lastErr, deriv, out;
     private long lastNs;
+
+    /** Pose where the tag positions were last solved, so a parked robot cannot refit at one point. */
+    private double solveX, solveY;
+    private boolean solvedOnce;
 
     public boolean isAnchored() {
         return anchored;
@@ -106,8 +116,14 @@ public final class FieldAim {
 
         if (fresh && aimTagId > 0 && rangeIn > MIN_RANGE_IN && rangeIn < MAX_RANGE_IN) {
             Fit fit = fits.computeIfAbsent(aimTagId, k -> new Fit());
-            addSighting(fit, pose, rangeIn);
-            solve(fit, aimTagId);
+            // Only refit after real motion: at one spot, every extra solve is noise.
+            if (!solvedOnce || Math.hypot(pose.getX() - solveX, pose.getY() - solveY) > SOLVE_MOVE_IN) {
+                addSighting(fit, pose, rangeIn);
+                solve(fit, aimTagId);
+                solveX = pose.getX();
+                solveY = pose.getY();
+                solvedOnce = true;
+            }
         }
 
         double[] target = aimTagId > 0 ? TagMap.get(aimTagId) : null;
