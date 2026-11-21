@@ -33,7 +33,7 @@ import java.util.List;
  *   right bumper (hold) ... spin the flywheel at the table power for the measured range
  *   right trigger ......... flywheel reverse (clear a jam)
  *   dpad left / right ..... turret override too
- *   dpad up / down ........ live shot power trim (0.004 per press)
+ *   dpad down / up ........ live shot trim: down = too short = more power
  *   A / B ................. the same movement-only / shooting-only toggles
  *   X ..................... turret rate calibration: spin at TURRET_CAL_POWER for
  *                           TURRET_CAL_SECONDS and log TURRET_CAL rate=.. deg/s.
@@ -182,7 +182,7 @@ public class CompetitionTeleOp extends OpMode {
     public static double SHOT_HOLD_DEG = 6.0;
     /** Two tags in frame make the range jump; latch it when the shot starts so speed cannot change. */
 
-    // ---- Live shot trim: dpad up = too short (more power), dpad down = too much ----
+    // ---- Live shot trim: dpad DOWN = too short (more power), dpad UP = too high (less) ----
     /** Small on purpose: this is the final fraction of a percent of a shot. */
     public static double SHOT_POWER_TRIM_STEP = 0.004;
     /** Holding the dpad repeats the trim at this rate (ms). */
@@ -396,16 +396,16 @@ public class CompetitionTeleOp extends OpMode {
             mode = mode == Mode.SHOOT_ONLY ? Mode.NORMAL : Mode.SHOOT_ONLY;
         }
 
-        // ---- Live shot trim (dpad up/down) and auto-shoot toggle (gamepad2 Y) ----
+        // ---- Live shot trim: dpad DOWN = too short = more power, dpad UP = too high = less ----
         long trimNow = System.currentTimeMillis();
         boolean upHeld = gamepad1.dpad_up || gamepad2.dpad_up;
         boolean downHeld = gamepad1.dpad_down || gamepad2.dpad_down;
         boolean upEdge = gamepad1.dpadUpWasPressed() || gamepad2.dpadUpWasPressed();
         boolean downEdge = gamepad1.dpadDownWasPressed() || gamepad2.dpadDownWasPressed();
-        if (upEdge || (upHeld && trimNow - lastTrimMs > SHOT_TRIM_REPEAT_MS)) {
+        if (downEdge || (downHeld && trimNow - lastTrimMs > SHOT_TRIM_REPEAT_MS)) {
             shotPowerTrim += SHOT_POWER_TRIM_STEP;
             lastTrimMs = trimNow;
-        } else if (downEdge || (downHeld && trimNow - lastTrimMs > SHOT_TRIM_REPEAT_MS)) {
+        } else if (upEdge || (upHeld && trimNow - lastTrimMs > SHOT_TRIM_REPEAT_MS)) {
             shotPowerTrim -= SHOT_POWER_TRIM_STEP;
             lastTrimMs = trimNow;
         }

@@ -21,7 +21,7 @@ import java.util.List;
  *   right trigger (hold) . reverse (clear a jam)
  *   left trigger (hold) .. feed
  *   left bumper .......... feed reverse
- *   dpad up / down ....... power +/- TRIM_STEP
+ *   dpad down / up ....... MORE / less power (down = too short, up = too high)
  *   left stick Y ......... coarse power
  *   X .................... load the table power for the current range (good starting point)
  *   Y .................... (unused)
@@ -112,7 +112,7 @@ public class ShooterTune extends OpMode {
         if (up || down) {
             boolean edge = gamepad1.dpadUpWasPressed() || gamepad1.dpadDownWasPressed();
             if (edge || nowMs - lastTrimMs > TRIM_REPEAT_MS) {
-                power += up ? TRIM_STEP : -TRIM_STEP;
+                power += down ? TRIM_STEP : -TRIM_STEP;   // down = too short = more power
                 lastTrimMs = nowMs;
             }
         }
