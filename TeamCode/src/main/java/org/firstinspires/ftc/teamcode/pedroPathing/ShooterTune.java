@@ -64,6 +64,7 @@ public class ShooterTune extends OpMode {
     private int tagCount;
     private int nearestTagId = -1;
     private double nearestTx;
+    private double nearestTy;
     private double smoothRpm;
     private double batteryVoltage = 12.5;
     private long lastTrimMs, lastLogMs;
@@ -163,7 +164,7 @@ public class ShooterTune extends OpMode {
                     settled ? "settled" : (applied > 0.05 ? "STILL SPINNING UP" : "wheel not spinning")));
         }
 
-        telemetry.addData("range in", "%.1f  (tag %d, tx %.1f)", range, nearestTagId, nearestTx);
+        telemetry.addData("range in", "%.1f  (tag %d, tx %.1f, ty %.1f)", range, nearestTagId, nearestTx, nearestTy);
         telemetry.addData("hive ta / tags", String.format("%.5f / %d", hiveTa, tagCount));
         telemetry.addData("set power", "%.2f", power);
         telemetry.addData("wheel output", "%.2f (%.0f rpm, smooth %.0f%s)", applied, nowRpm, smoothRpm,
@@ -177,8 +178,8 @@ public class ShooterTune extends OpMode {
         // Trace once a second so the calibration can be read from the laptop.
         if (nowMs - lastLogMs > 1000) {
             lastLogMs = nowMs;
-            Log.i("SHOOTER_RANGE", String.format("range=%.1f tag=%d tx=%.1f ta=%.5f tags=%d DIST_K=%.2f power=%.2f rpm=%.0f V=%.1f",
-                    range, nearestTagId, nearestTx, hiveTa, tagCount, ShooterCalc.DIST_K, applied, wheelRpm(), batteryVoltage));
+            Log.i("SHOOTER_RANGE", String.format("range=%.1f tag=%d tx=%.1f ty=%.2f ta=%.5f tags=%d DIST_K=%.2f power=%.2f rpm=%.0f V=%.1f",
+                    range, nearestTagId, nearestTx, nearestTy, hiveTa, tagCount, ShooterCalc.DIST_K, applied, wheelRpm(), batteryVoltage));
         }
     }
 
@@ -207,6 +208,7 @@ public class ShooterTune extends OpMode {
                         hiveTa = t.getTargetArea();
                         nearestTagId = id;      // the tag the range actually came from
                         nearestTx = t.getTargetXDegrees();
+                        nearestTy = t.getTargetYDegrees();
                     }
                     tagCount++;
                 }
