@@ -24,7 +24,7 @@ public final class ShooterCalc {
     public static final double G = 386.09;
 
     /** Calibration constant for d = DIST_K / sqrt(ta). 0 = not calibrated. */
-    public static double DIST_K = 2.59;   // 2026-11-18: at 48 in the robot reported 68 in, so scale 3.67*48/68. VERIFY at 48 and 72.
+    public static double DIST_K = 3.57;   // 2026-11-20: 48 in lens->hive-tag centre read ta=0.00552 (34.9 in), so 48*sqrt(ta)
 
     // ---- Fixed hood geometry ----
     /** Hood angle above horizontal, degrees. Measure once; it does not move. */
