@@ -1,0 +1,351 @@
+package org.firstinspires.ftc.teamcode.pedroPathing;
+
+import com.bylazar.configurables.annotations.Configurable;
+import com.pedropathing.follower.Follower;
+import com.qualcomm.hardware.limelightvision.LLResult;
+import com.qualcomm.hardware.limelightvision.LLResultTypes;
+import com.qualcomm.hardware.limelightvision.Limelight3A;
+import com.qualcomm.robotcore.eventloop.opmode.OpMode;
+import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
+import com.qualcomm.robotcore.hardware.DcMotor;
+import com.qualcomm.robotcore.hardware.DcMotorEx;
+
+import java.util.List;
+
+/**
+ * Auto Shot Test — drive, and everything else is hands-off: the turret tracks the red hive and the
+ * wheel picks its own speed from the measured distance table.
+ *
+ *   left stick ............ drive            right stick X ......... turn
+ *   RIGHT TRIGGER (hold) .. shoot: wheel spins at the table rpm for the measured range
+ *   RIGHT BUMPER .......... wheel reverse (clear a jam)
+ *   LEFT TRIGGER .......... feed             LEFT BUMPER ........... feed reverse
+ *   A ..................... re-zero the turret angle (park it pointing backwards first)
+ *   X ..................... auto turret aim on/off
+ *   dpad left / right ..... manual turret jog when auto aim is off
+ *
+ * Red hive only for now. Everything of interest is on telemetry: range, the rpm the table asks
+ * for, the rpm the wheel is actually holding, and where the turret thinks it is.
+ */
+@Configurable
+@TeleOp(name = "Auto Shot Test", group = "Vision")
+public class AutoShotTest extends OpMode {
+
+    // ---- Limelight / red hive only ----
+    public static String LIMELIGHT_NAME = "limelight";
+    public static int PIPELINE = 1;
+    public static int[] HIVE_TAGS = {30, 31, 32, 33, 34};
+    public static double MAX_STALE_MS = 150;
+    /** Smoothing on the measured range so the wheel cannot chase a one-frame jump. */
+    public static double RANGE_FILTER = 0.25;
+
+    // ---- Drive ----
+    public static double MAX_DRIVE_POWER = 0.90;
+    public static double STICK_DEADBAND = 0.06;
+    public static double RAMP_PER_SECOND = 2.0;
+
+    // ---- Turret ----
+    public static double AIM_OFFSET_DEG = 0;
+    /** While shooting, hold still inside this error band (vibration would otherwise walk it). */
+    public static double SHOT_HOLD_DEG = 6.0;
+    public static boolean AUTO_AIM = true;
+
+    // ---- Shooter ----
+    public static double SHOOT_MIN_RANGE_IN = 45;
+    public static double SHOOT_MAX_RANGE_IN = 120;
+    public static double MIN_RPM = 1500;
+    public static double MAX_RPM = 3400;
+    public static double REVERSE_POWER = -0.5;
+    public static boolean VOLTAGE_COMP = true;
+    public static double NOMINAL_VOLTAGE = 13.0;
+
+    // ---- Feeder ----
+    public static double FEED_POWER = 1.0;
+    public static double REVERSE_FEED_POWER = -0.6;
+    public static double TRIGGER_DEADBAND = 0.15;
+
+    private Follower follower;
+    private Limelight3A limelight;
+    private Turret turret;
+    private final TurretAim aim = new TurretAim();
+    private DcMotor shooterA, shooterB, intake;
+
+    private double tx, ty, ta;
+    private double hiveTa;
+    private int tagId = -1;
+    private int tagCount;
+    private boolean haveTag;
+    private long lastSeenMs;
+    private double rawRange = -1, smoothRange = -1;
+
+    private double slewF, slewS, slewT;
+    private double batteryVoltage = 12.5;
+    private long lastLogMs;
+
+    @Override
+    public void init() {
+        ShooterCalc.DIST_K = ShooterCalc.DIST_K_RED;      // red hive only
+        Turret.SERVO_IS_CONTINUOUS = true;
+        Turret.MIRROR_B = false;
+        Turret.INVERT = false;
+        Turret.ONLY = 0;
+
+        follower = Constants.createFollower(hardwareMap);
+        follower.setStartingPose(new com.pedropathing.geometry.Pose());
+        follower.setMaxPower(1.0);
+
+        try {
+            limelight = hardwareMap.get(Limelight3A.class, LIMELIGHT_NAME);
+            limelight.pipelineSwitch(PIPELINE);
+            limelight.setPollRateHz(20);
+            limelight.start();
+        } catch (Exception e) {
+            limelight = null;
+        }
+
+        turret = Turret.find(hardwareMap);
+        attachShooters();
+        attachIntake();
+
+        telemetry.addData("limelight", limelight == null ? "missing" : "ok");
+        telemetry.addData("turret", turret == null ? "NOT FOUND" : turret.describe());
+        telemetry.addData("shooter", (shooterA == null ? "none" : shooterA.getDeviceName())
+                + " / " + (shooterB == null ? "none" : shooterB.getDeviceName()));
+        telemetry.addData("feeder", intake == null ? "not found" : intake.getDeviceName());
+        telemetry.addData("hive tags", java.util.Arrays.toString(HIVE_TAGS));
+        telemetry.addData("shot table", java.util.Arrays.deepToString(ShooterCalc.TABLE));
+        telemetry.update();
+    }
+
+    @Override
+    public void start() {
+        aim.reset();
+        aim.zeroAngle();               // turret must be parked backwards
+        follower.setPose(new com.pedropathing.geometry.Pose());   // zero heading for the odometry
+        follower.setMaxPower(1.0);
+        lastLogMs = 0;
+    }
+
+    @Override
+    public void loop() {
+        long nowNano = System.nanoTime();
+        double dt = lastLoopNs == 0 ? 0.02 : Math.min((nowNano - lastLoopNs) / 1e9, 0.1);
+        lastLoopNs = nowNano;
+
+        follower.update();
+        readBattery();
+        readTags();
+
+        boolean fresh = haveTag && System.currentTimeMillis() - lastSeenMs < MAX_STALE_MS;
+        boolean shotHeld = gamepad1.right_trigger > TRIGGER_DEADBAND;
+        boolean onTarget = Math.abs(tx - AIM_OFFSET_DEG) <= SHOT_HOLD_DEG;
+
+        // ---- drive ----
+        double f = deadband(-gamepad1.left_stick_y);
+        double s = deadband(-gamepad1.left_stick_x);
+        double t = deadband(-gamepad1.right_stick_x);
+        double step = RAMP_PER_SECOND * dt;
+        slewF = slew(slewF, clamp(f, -MAX_DRIVE_POWER, MAX_DRIVE_POWER), step);
+        slewS = slew(slewS, clamp(s, -MAX_DRIVE_POWER, MAX_DRIVE_POWER), step);
+        slewT = slew(slewT, clamp(t, -MAX_DRIVE_POWER, MAX_DRIVE_POWER), step);
+        follower.setTeleOpDrive(slewF, slewS, slewT, true);
+
+        // ---- turret ----
+        if (gamepad1.aWasPressed()) aim.zeroAngle();      // park it backwards first
+        if (gamepad1.xWasPressed()) AUTO_AIM = !AUTO_AIM;
+
+        double turretPower = 0;
+        boolean holding = shotHeld && onTarget && fresh;
+        if (turret != null) {
+            if (gamepad1.dpad_left) turretPower = aim.manual(-1);
+            else if (gamepad1.dpad_right) turretPower = aim.manual(1);
+            else if (holding) { aim.stop(); turretPower = 0; }     // on target and shooting: sit still
+            else if (AUTO_AIM && fresh) turretPower = aim.update(tx - AIM_OFFSET_DEG, true);
+            else turretPower = 0;
+            turret.setPower(turretPower);
+        }
+
+        // ---- shooter: speed comes from the distance table, nothing to dial ----
+        double wantedRpm = Double.NaN;
+        if (shootable()) {
+            wantedRpm = clamp(ShooterCalc.rpmForDistance(smoothRange), MIN_RPM, MAX_RPM);
+        }
+        double wheelRpm = wheelRpm();
+        if (shotHeld) {
+            if (!Double.isNaN(wantedRpm)) setWheelRpm(wantedRpm);
+            else setWheelPower(0.60);            // no range: a sane default rather than nothing
+        } else if (gamepad1.right_bumper) {
+            setWheelPower(REVERSE_POWER);
+        } else {
+            setWheelPower(0);
+        }
+
+        // ---- feeder ----
+        double feed = 0;
+        if (gamepad1.left_bumper) feed = REVERSE_FEED_POWER;
+        else if (gamepad1.left_trigger > TRIGGER_DEADBAND) feed = FEED_POWER * gamepad1.left_trigger;
+        if (intake != null) intake.setPower(feed);
+
+        // ---- telemetry ----
+        telemetry.addLine("---- AIM ----");
+        telemetry.addData("range in", "%.1f  (tag %d, %d tags, %s)", smoothRange, tagId, tagCount,
+                fresh ? "fresh" : "STALE");
+        telemetry.addData("tx / ty", "%.1f / %.1f", tx, ty);
+        telemetry.addData("turret", "%s  angle %.0f / +/-%.0f%s", AUTO_AIM ? "AUTO" : "MANUAL",
+                aim.angleDeg(), TurretAim.LIMIT_DEG, aim.atLimit() ? "  AT STOP" : "");
+        telemetry.addData("shot hold", holding ? "HOLDING STILL" : (shotHeld ? "aiming" : "-"));
+        telemetry.addLine("---- SHOT ----");
+        telemetry.addData("table rpm", "%.0f", wantedRpm);
+        telemetry.addData("wheel rpm now", "%.0f", wheelRpm);
+        telemetry.addData("shooter power", "%.2f", shotHeld ? lastWheelPower : 0);
+        telemetry.addData("feeding", "%.2f", feed);
+        telemetry.addData("battery", "%.1f V", batteryVoltage);
+        telemetry.addLine("RT=shoot RB=reverse LT=feed LB=feed rev A=zero turret X=auto aim");
+        telemetry.update();
+
+        long nowMs = System.currentTimeMillis();
+        if (nowMs - lastLogMs > 1000) {
+            lastLogMs = nowMs;
+            android.util.Log.i("AUTOSHOT", String.format(
+                    "range=%.1f tag=%d fresh=%s tx=%.1f turret=%.0f table_rpm=%.0f wheel=%.0f shot=%s V=%.1f",
+                    smoothRange, tagId, fresh, tx, aim.angleDeg(), wantedRpm, wheelRpm, shotHeld, batteryVoltage));
+        }
+    }
+
+    // ---- helpers ----
+
+    private boolean shootable() {
+        return smoothRange >= SHOOT_MIN_RANGE_IN && smoothRange <= SHOOT_MAX_RANGE_IN
+                && !Double.isNaN(ShooterCalc.rpmForDistance(smoothRange));
+    }
+
+    private void readBattery() {
+        try {
+            if (hardwareMap.voltageSensor != null && hardwareMap.voltageSensor.iterator().hasNext()) {
+                batteryVoltage = hardwareMap.voltageSensor.iterator().next().getVoltage();
+            }
+        } catch (Exception ignored) { }
+    }
+
+    private void readTags() {
+        if (limelight == null) { haveTag = false; return; }
+        LLResult result = limelight.getLatestResult();
+        if (result == null || !result.isValid()) { haveTag = false; return; }
+        List<LLResultTypes.FiducialResult> tags = result.getFiducialResults();
+        if (tags == null || tags.isEmpty()) { haveTag = false; return; }
+
+        hiveTa = 0;
+        tagCount = 0;
+        LLResultTypes.FiducialResult best = null;
+        for (LLResultTypes.FiducialResult t : tags) {
+            for (int id : HIVE_TAGS) {
+                if (t.getFiducialId() == id) {
+                    tagCount++;
+                    if (t.getTargetArea() > hiveTa) { hiveTa = t.getTargetArea(); best = t; }
+                }
+            }
+        }
+        if (best == null) { haveTag = false; return; }
+
+        tx = best.getTargetXDegrees();
+        ty = best.getTargetYDegrees();
+        ta = best.getTargetArea();
+        tagId = best.getFiducialId();
+        lastSeenMs = System.currentTimeMillis();
+        haveTag = true;
+
+        rawRange = ShooterCalc.distanceFromArea(hiveTa);
+        smoothRange = (smoothRange <= 0 || rawRange <= 0) ? rawRange
+                : smoothRange + RANGE_FILTER * (rawRange - smoothRange);
+    }
+
+    private double lastWheelPower;
+
+    private void setWheelPower(double power) {
+        lastWheelPower = power;
+        double scaled = VOLTAGE_COMP && batteryVoltage > 10 && power > 0.05
+                ? clamp(power * NOMINAL_VOLTAGE / batteryVoltage, -1, 1) : power;
+        double p = LimelightAim.SHOOTER_INVERT ? -scaled : scaled;
+        if (shooterA != null) shooterA.setPower(p);
+        if (shooterB != null) shooterB.setPower(LimelightAim.SHOOTER_B_REVERSED ? -p : p);
+    }
+
+    /** Closed loop on the motor encoder: wheel rpm -> motor rpm -> motor ticks/s. */
+    private void setWheelRpm(double rpm) {
+        lastWheelPower = 0;
+        double motorRpm = rpm / Math.max(0.01, CompetitionTeleOp.SHOOTER_WHEEL_PER_MOTOR);
+        double ticks = motorRpm * CompetitionTeleOp.SHOOTER_MOTOR_CPR / 60.0;
+        DcMotorEx a = shooterA instanceof DcMotorEx ? (DcMotorEx) shooterA : null;
+        DcMotorEx b = shooterB instanceof DcMotorEx ? (DcMotorEx) shooterB : null;
+        if (a == null) { setWheelPower(rpm / CompetitionTeleOp.SHOOTER_RPM_AT_FULL_POWER); return; }
+        a.setVelocity(LimelightAim.SHOOTER_INVERT ? -ticks : ticks);
+        if (b != null) {
+            double bt = LimelightAim.SHOOTER_B_REVERSED
+                    ? (LimelightAim.SHOOTER_INVERT ? ticks : -ticks)
+                    : (LimelightAim.SHOOTER_INVERT ? -ticks : ticks);
+            b.setVelocity(bt);
+        }
+    }
+
+    private double wheelRpm() {
+        DcMotor enc = shooterB != null ? shooterB : shooterA;
+        if (!(enc instanceof DcMotorEx)) return 0;
+        double ticks = Math.abs(((DcMotorEx) enc).getVelocity());
+        return ticks * 60.0 / CompetitionTeleOp.SHOOTER_MOTOR_CPR
+                * CompetitionTeleOp.SHOOTER_WHEEL_PER_MOTOR;
+    }
+
+    private void attachShooters() {
+        java.util.TreeSet<String> names = new java.util.TreeSet<>();
+        for (String name : hardwareMap.getAllNames(DcMotor.class)) {
+            if (name.toLowerCase().contains("shoot")) names.add(name);
+        }
+        for (String name : names) {
+            DcMotor m;
+            try { m = hardwareMap.get(DcMotor.class, name); } catch (Exception e) { continue; }
+            if (m == null) continue;
+            m.setMode(DcMotor.RunMode.RUN_USING_ENCODER);
+            m.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.FLOAT);
+            if (m instanceof DcMotorEx) {
+                DcMotorEx e = (DcMotorEx) m;
+                e.setVelocityPIDFCoefficients(CompetitionTeleOp.SHOOTER_KP, CompetitionTeleOp.SHOOTER_KI,
+                        CompetitionTeleOp.SHOOTER_KD, CompetitionTeleOp.SHOOTER_KF);
+            }
+            if (shooterA == null) shooterA = m;
+            else if (shooterB == null) { shooterB = m; break; }
+        }
+    }
+
+    private void attachIntake() {
+        for (String name : hardwareMap.getAllNames(DcMotor.class)) {
+            if (name.toLowerCase().contains("intake")) {
+                try { intake = hardwareMap.get(DcMotor.class, name); } catch (Exception ignored) { }
+                break;
+            }
+        }
+    }
+
+    private double deadband(double v) {
+        return Math.abs(v) < STICK_DEADBAND ? 0 : v;
+    }
+
+    private static double slew(double current, double target, double maxStep) {
+        return current + clamp(target - current, -maxStep, maxStep);
+    }
+
+    private static double clamp(double v, double lo, double hi) {
+        return Math.max(lo, Math.min(hi, v));
+    }
+
+    private long lastLoopNs;
+
+    @Override
+    public void stop() {
+        if (follower != null) follower.setTeleOpDrive(0, 0, 0, true);
+        if (turret != null) turret.stop();
+        if (shooterA != null) shooterA.setPower(0);
+        if (shooterB != null) shooterB.setPower(0);
+        if (intake != null) intake.setPower(0);
+        if (limelight != null) limelight.stop();
+    }
+}
