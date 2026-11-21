@@ -205,9 +205,11 @@ public class CompetitionTeleOp extends OpMode {
      * is the number TurretAim.DEG_PER_SEC needs.
      */
     public static double TURRET_CAL_SECONDS = 1.0;
+    /** Give up (and stop holding power) if no tag is in view this long after the button press. */
+    public static double TURRET_CAL_WAIT_MS = 2000;
     public static double TURRET_CAL_DIR = 1;
     private int calPhase;                 // 0 idle, 1 ramping to power, 2 timing
-    private long calStartNs;
+    private long calStartNs, calPhaseStartNs;
     private double calTx0, calTx1, calPower;
     /** Coarse aim from odometry + learned goal position; vision only trims when available. */
     public static boolean USE_FIELD_AIM = true;
@@ -410,7 +412,10 @@ public class CompetitionTeleOp extends OpMode {
             aim.reset();
             aim.zeroAngle();          // turret must be parked backwards when this is pressed
         }
-        if (gamepad2.xWasPressed() && calPhase == 0 && turret != null) calPhase = 1;
+        if (gamepad2.xWasPressed() && calPhase == 0 && turret != null) {
+            calPhase = 1;
+            calPhaseStartNs = System.nanoTime();
+        }
 
         // ---- Speed paddles (drivetrain only) ----
         if (paddleRightPressed()) speedIndex = (speedIndex + 1) % SPEED_LEVELS.length;
@@ -502,6 +507,7 @@ public class CompetitionTeleOp extends OpMode {
             boolean freshAim = haveTag && freshTag();
             if (calPhase != 0) {
                 turretPower = aim.manual(TURRET_CAL_DIR);
+                long waitedMs = calPhaseStartNs == 0 ? 0 : (System.nanoTime() - calPhaseStartNs) / 1000000L;
                 if (aim.atLimit()) {
                     calPhase = 0;                       // against the stop: nothing to measure
                     android.util.Log.i("TURRET_CAL", "aborted: at travel limit");
@@ -514,6 +520,11 @@ public class CompetitionTeleOp extends OpMode {
                         calPower = p;
                         calStartNs = System.nanoTime();
                         calTx0 = calTx1 = tx;
+                    } else if (waitedMs > TURRET_CAL_WAIT_MS) {
+                        // No tag to measure against: do not hold power on the servos forever.
+                        calPhase = 0;
+                        android.util.Log.i("TURRET_CAL", String.format(
+                                "aborted: no tag in view after %d ms (tag=-1, tx=%.1f)", waitedMs, tx));
                     }
                 } else {
                     if (freshAim) calTx1 = tx;
