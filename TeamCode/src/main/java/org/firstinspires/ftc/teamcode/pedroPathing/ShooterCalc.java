@@ -64,7 +64,7 @@ public final class ShooterCalc {
     public static double[][] TABLE = {
             {45, 1995},   // PLACEHOLDER (old curve)
             {60, 2315},   // PLACEHOLDER (old curve)
-            {79, 2820},   // MEASURED 2026-11-21: 4 makes at tape 72 / reported 78-80, 2805/2845/2882/2738
+            {79, 2820},   // MEASURED 2026-11-21: 15 makes at tape 72 / reported 78-80, 0.77 power, 2738-2882 rpm
     };
 
     /** Flywheel power at a given distance from the measured table. NaN when unset. */
