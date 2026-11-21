@@ -316,8 +316,6 @@ public class CompetitionTeleOp extends OpMode {
     @Override
     public void init() {
         HIVE_TAGS = ALLIANCE == Alliance.RED ? RED_HIVE_TAGS : BLUE_HIVE_TAGS;
-        // Red tags are physically smaller, so they need their own distance constant.
-        ShooterCalc.DIST_K = ALLIANCE == Alliance.RED ? ShooterCalc.DIST_K_RED : ShooterCalc.DIST_K_BLUE;
         fieldAim.reset();
         try {
             limelight = hardwareMap.get(Limelight3A.class, LIMELIGHT_NAME);

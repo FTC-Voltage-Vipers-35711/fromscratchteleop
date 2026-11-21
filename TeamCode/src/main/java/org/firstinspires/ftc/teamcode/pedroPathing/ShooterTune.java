@@ -63,15 +63,13 @@ public class ShooterTune extends OpMode {
     private double hiveTa;
     private int tagCount;
     private int nearestTagId = -1;
+    private double nearestTx;
     private double smoothRpm;
     private double batteryVoltage = 12.5;
     private long lastTrimMs, lastLogMs;
 
     @Override
     public void init() {
-        // This tool is hard-wired to the red hive for now, so it uses the red tag constant.
-        ShooterCalc.DIST_K = java.util.Arrays.equals(HIVE_TAGS, CompetitionTeleOp.BLUE_HIVE_TAGS)
-                ? ShooterCalc.DIST_K_BLUE : ShooterCalc.DIST_K_RED;
         try {
             limelight = hardwareMap.get(Limelight3A.class, LIMELIGHT_NAME);
             limelight.pipelineSwitch(PIPELINE);
@@ -165,7 +163,7 @@ public class ShooterTune extends OpMode {
                     settled ? "settled" : (applied > 0.05 ? "STILL SPINNING UP" : "wheel not spinning")));
         }
 
-        telemetry.addData("range in", "%.1f  (tag %d)", range, nearestTagId);
+        telemetry.addData("range in", "%.1f  (tag %d, tx %.1f)", range, nearestTagId, nearestTx);
         telemetry.addData("hive ta / tags", String.format("%.5f / %d", hiveTa, tagCount));
         telemetry.addData("set power", "%.2f", power);
         telemetry.addData("wheel output", "%.2f (%.0f rpm, smooth %.0f%s)", applied, nowRpm, smoothRpm,
@@ -179,8 +177,8 @@ public class ShooterTune extends OpMode {
         // Trace once a second so the calibration can be read from the laptop.
         if (nowMs - lastLogMs > 1000) {
             lastLogMs = nowMs;
-            Log.i("SHOOTER_RANGE", String.format("range=%.1f tag=%d ta=%.5f tags=%d DIST_K=%.2f power=%.2f rpm=%.0f V=%.1f",
-                    range, nearestTagId, hiveTa, tagCount, ShooterCalc.DIST_K, applied, wheelRpm(), batteryVoltage));
+            Log.i("SHOOTER_RANGE", String.format("range=%.1f tag=%d tx=%.1f ta=%.5f tags=%d DIST_K=%.2f power=%.2f rpm=%.0f V=%.1f",
+                    range, nearestTagId, nearestTx, hiveTa, tagCount, ShooterCalc.DIST_K, applied, wheelRpm(), batteryVoltage));
         }
     }
 
@@ -208,6 +206,7 @@ public class ShooterTune extends OpMode {
                     if (t.getTargetArea() > hiveTa) {
                         hiveTa = t.getTargetArea();
                         nearestTagId = id;      // the tag the range actually came from
+                        nearestTx = t.getTargetXDegrees();
                     }
                     tagCount++;
                 }

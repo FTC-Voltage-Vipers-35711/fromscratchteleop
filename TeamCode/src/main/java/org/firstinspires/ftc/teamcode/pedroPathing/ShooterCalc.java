@@ -24,16 +24,14 @@ public final class ShooterCalc {
     public static final double G = 386.09;
 
     /**
-     * Calibration constant for d = DIST_K / sqrt(ta).
+     * Calibration constant for d = DIST_K / sqrt(ta). 0 = not calibrated.
      *
-     * The two hives do NOT carry the same tag size: the red tags are about 15 % smaller, so a
-     * single constant reads ~15 % long on red. Both are measured with a tape to the NEAREST tag's
-     * centre (the tag the camera locks), lens -> tag, and the OpMode picks one at init.
+     * Same physical tag size on both hives (confirmed by the team), so one constant serves both:
+     * blue verified 48 -> 48.0 and 72 -> 72.0 at K = 3.57. A red reading came out ~15 % long,
+     * which is a VIEWING ANGLE effect, not tag size - tag area shrinks as the tag turns away, so
+     * area-based range must be taken square-on (tx near 0) or it reads too far.
      */
-    public static double DIST_K_BLUE = 3.57;   // verified 2026-11-20: 48 -> 48.0, 72 -> 72.0
-    public static double DIST_K_RED = 3.08;    // 2026-11-21: 48 in read ta 0.00403 (56.2), 62 in read ta 0.00253
-    /** Active constant. Set from the alliance at OpMode init; also live-editable in Panels. */
-    public static double DIST_K = DIST_K_BLUE;
+    public static double DIST_K = 3.57;   // 2026-11-20: 48 in lens->tag centre, ta=0.00552
 
     // ---- Fixed hood geometry ----
     /** Hood angle above horizontal, degrees. Measure once; it does not move. */
