@@ -33,6 +33,9 @@ import java.util.List;
  *   right trigger ......... shoot (RPM from Limelight range)   right bumper ... flywheel reverse
  *   dpad left / right ..... turret override too
  *   A / B ................. the same movement-only / shooting-only toggles
+ *   X ..................... turret rate calibration: spin at TURRET_CAL_POWER for
+ *                           TURRET_CAL_SECONDS and log TURRET_CAL rate=.. deg/s.
+ *                           Needs a tag in view; stand still and let it finish.
  *
  * Speed paddles scale the drivetrain only, never the turret, intake or flywheel.
  *
@@ -193,6 +196,19 @@ public class CompetitionTeleOp extends OpMode {
     public static double SHOOT_FALLBACK_POWER = 0.6;   // used when no range is available
 
     public static double TURRET_MANUAL_POWER = TurretAim.MANUAL_POWER;
+
+    // ---- Turret rate calibration (gamepad2 X) ----
+    /**
+     * Spin at TURRET_MANUAL_POWER for TURRET_CAL_SECONDS and read how far the tag moved in the
+     * camera. The turret carries the Limelight, so a turret rotation of d degrees changes tx by d.
+     * The logged rate is degrees swept per second at full power (deg / (power * seconds)), which
+     * is the number TurretAim.DEG_PER_SEC needs.
+     */
+    public static double TURRET_CAL_SECONDS = 1.0;
+    public static double TURRET_CAL_DIR = 1;
+    private int calPhase;                 // 0 idle, 1 ramping to power, 2 timing
+    private long calStartNs;
+    private double calTx0, calTx1, calPower;
     /** Coarse aim from odometry + learned goal position; vision only trims when available. */
     public static boolean USE_FIELD_AIM = true;
 
@@ -394,6 +410,7 @@ public class CompetitionTeleOp extends OpMode {
             aim.reset();
             aim.zeroAngle();          // turret must be parked backwards when this is pressed
         }
+        if (gamepad2.xWasPressed() && calPhase == 0 && turret != null) calPhase = 1;
 
         // ---- Speed paddles (drivetrain only) ----
         if (paddleRightPressed()) speedIndex = (speedIndex + 1) % SPEED_LEVELS.length;
@@ -483,7 +500,33 @@ public class CompetitionTeleOp extends OpMode {
         double turretPower = 0;
         if (mechAllowed) {
             boolean freshAim = haveTag && freshTag();
-            if (gamepad1.dpad_left || gamepad2.dpad_left) {
+            if (calPhase != 0) {
+                turretPower = aim.manual(TURRET_CAL_DIR);
+                if (aim.atLimit()) {
+                    calPhase = 0;                       // against the stop: nothing to measure
+                    android.util.Log.i("TURRET_CAL", "aborted: at travel limit");
+                } else if (calPhase == 1) {
+                    // Wait for the slew to reach full calibrate power, then start the clock,
+                    // so the ramp is not counted as turret motion.
+                    double p = Math.abs(aim.lastPower());
+                    if (p >= Math.abs(TURRET_MANUAL_POWER) * 0.98 && freshAim) {
+                        calPhase = 2;
+                        calPower = p;
+                        calStartNs = System.nanoTime();
+                        calTx0 = calTx1 = tx;
+                    }
+                } else {
+                    if (freshAim) calTx1 = tx;
+                    double sec = (System.nanoTime() - calStartNs) / 1e9;
+                    if (sec >= TURRET_CAL_SECONDS) {
+                        double deg = Math.abs(calTx1 - calTx0);
+                        android.util.Log.i("TURRET_CAL", String.format(
+                                "power=%.2f sec=%.2f deg=%.1f rate=%.0f deg/s tx0=%.1f tx1=%.1f",
+                                calPower, sec, deg, deg / sec / calPower, calTx0, calTx1));
+                        calPhase = 0;
+                    }
+                }
+            } else if (gamepad1.dpad_left || gamepad2.dpad_left) {
                 turretPower = aim.manual(-1);
             } else if (gamepad1.dpad_right || gamepad2.dpad_right) {
                 turretPower = aim.manual(1);
@@ -499,7 +542,7 @@ public class CompetitionTeleOp extends OpMode {
             } else {
                 turretPower = 0;          // no search: hold still until a tag comes back
             }
-            if (freshAim && FF_ENABLED) turretPower = clamp(turretPower + ffPower, -1, 1);
+            if (freshAim && FF_ENABLED && calPhase == 0) turretPower = clamp(turretPower + ffPower, -1, 1);
         }
         setTurretPower(turretPower);
 
@@ -612,6 +655,10 @@ public class CompetitionTeleOp extends OpMode {
         telemetry.addData("aim state", aim.isSearching() ? "SEARCHING" : "TRACKING");
         telemetry.addData("turret angle / limit", String.format("%.0f / +/-%.0f deg%s",
                 aim.angleDeg(), TurretAim.LIMIT_DEG, aim.atLimit() ? "  AT STOP" : ""));
+        if (calPhase != 0) {
+            telemetry.addData("TURRET CAL (pad2 X)", calPhase == 1 ? "ramping up..."
+                    : String.format("timing %.2f / %.2f s", (System.nanoTime() - calStartNs) / 1e9, TURRET_CAL_SECONDS));
+        }
         telemetry.addData("field aim", String.format("%s | %d tags mapped | delta %.0f | start %.0f,%.0f",
                 fieldAim.isAnchored() ? "anchored" : "not anchored", TagMap.learnedCount(),
                 fieldAim.deltaDeg(), START_X, START_Y));
