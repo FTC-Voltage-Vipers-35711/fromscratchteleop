@@ -62,9 +62,9 @@ public final class ShooterCalc {
      * Current rows are the old power guesses evaluated on the same curve, still PLACEHOLDERS.
      */
     public static double[][] TABLE = {
-            {45, 1995},
-            {60, 2315},
-            {80, 2743},
+            {45, 1995},   // PLACEHOLDER (old curve)
+            {60, 2315},   // PLACEHOLDER (old curve)
+            {79, 2820},   // MEASURED 2026-11-21: 4 makes at tape 72 / reported 78-80, 2805/2845/2882/2738
     };
 
     /** Flywheel power at a given distance from the measured table. NaN when unset. */
