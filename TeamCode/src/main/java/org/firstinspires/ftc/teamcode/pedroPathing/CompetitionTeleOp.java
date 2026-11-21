@@ -183,13 +183,9 @@ public class CompetitionTeleOp extends OpMode {   // engine only: RedTeleOp / Bl
     public static double SHOT_HOLD_DEG = 6.0;
     /** Telemetry "READY" band for the wheel, rpm. */
     public static double SHOT_READY_RPM = 120;
-    /**
-     * Idle the wheel at the table rpm whenever the turret is on the hive, so pressing the bumper
-     * shoots immediately instead of waiting ~1 s for spin-up. Toggle with pad1 back.
-     */
-    public static boolean AUTO_SHOOT = true;
-    /** "On the hive" for the idle spin: tx inside this band, degrees. */
-    public static double AUTO_SHOOT_LOCK_DEG = 8.0;
+    /** Ready signal: rumble the pad when the wheel is on speed, and when the turret is locked. */
+    public static boolean READY_BEEPS = true;
+    public static double TURRET_READY_DEG = 2.5;
     /** Two tags in frame make the range jump; latch it when the shot starts so speed cannot change. */
 
     // ---- Live shot trim: dpad DOWN = too short (more power), dpad UP = too high (less) ----
@@ -301,6 +297,8 @@ public class CompetitionTeleOp extends OpMode {   // engine only: RedTeleOp / Bl
     // Mechanism state (only write when it changes)
     private double lastTurretPower = Double.NaN, lastShooterPower = Double.NaN, lastIntakePower = Double.NaN;
     private boolean shotLatched;
+    private boolean wheelBeeped, turretBeeped;
+    private android.media.ToneGenerator tone;
     private double shotLatchPower, shotLatchRpm, shotLatchTrim = Double.NaN;
 
     /** SHOOT_ONLY is a driver convenience, not a trap: drop back to NORMAL if idle this long. */
@@ -336,6 +334,12 @@ public class CompetitionTeleOp extends OpMode {   // engine only: RedTeleOp / Bl
             limelight.start();
         } catch (Exception e) {
             limelight = null;
+        }
+
+        try {
+            tone = new android.media.ToneGenerator(android.media.AudioManager.STREAM_MUSIC, 90);
+        } catch (Exception e) {
+            tone = null;            // no audio device on a Control Hub; the pad rumble is the signal
         }
 
         // Turret flags are static, so a test OpMode can leave them flipped. Reset every run.
@@ -389,7 +393,7 @@ public class CompetitionTeleOp extends OpMode {   // engine only: RedTeleOp / Bl
         if (follower != null) follower.update();
 
         // Shot in progress: the wheel is being driven by the right bumper.
-        boolean shotHeld = gamepad1.right_bumper;   // bumper = shoot
+        boolean shotHeld = gamepad1.right_trigger > TRIGGER_DEADBAND;   // trigger = shoot
 
         boolean mechInput = gamepad1.right_trigger > TRIGGER_DEADBAND
                 || gamepad1.left_trigger > TRIGGER_DEADBAND
@@ -424,7 +428,6 @@ public class CompetitionTeleOp extends OpMode {   // engine only: RedTeleOp / Bl
             lastTrimMs = trimNow;
         }
         if (gamepad1.leftStickButtonWasPressed()) shotPowerTrim = 0;
-        if (gamepad1.backWasPressed()) AUTO_SHOOT = !AUTO_SHOOT;
         if (gamepad1.leftStickButtonWasPressed()) {
             aim.reset();
             aim.zeroAngle();          // turret must be parked backwards when this is pressed
@@ -599,14 +602,11 @@ public class CompetitionTeleOp extends OpMode {   // engine only: RedTeleOp / Bl
 
         boolean spinForward = false;
         if (mechAllowed) {
-            if (trigger > TRIGGER_DEADBAND) {
-                // Right TRIGGER reverses the flywheel (clear a jam).
+            if (gamepad1.right_bumper) {
+                // Right BUMPER reverses the flywheel (clear a jam).
                 shooterPower = SHOOTER_REVERSE_POWER;
-            } else if (gamepad1.right_bumper) {
-                // Right BUMPER shoots, at the table rpm for the measured range.
-                spinForward = true;
-            } else if (AUTO_SHOOT && rangeReady && turretLocked()) {
-                // Hands-off: keep the wheel at the table rpm so a shot is instant.
+            } else if (trigger > TRIGGER_DEADBAND) {
+                // Right TRIGGER shoots, at the table rpm for the measured range.
                 spinForward = true;
             }
 
@@ -639,6 +639,23 @@ public class CompetitionTeleOp extends OpMode {   // engine only: RedTeleOp / Bl
         lastShooterTargetRpm = targetRpm;
         updateEncoderHealth(targetRpm);
         setShooterSpeed(shooterPower, targetRpm);
+
+        // ---- ready signals, same behaviour as Auto Shot Test ----
+        boolean wheelOnSpeed = shotHeld && lastShooterTargetRpm > 0
+                && Math.abs(actualShooterRpm() - lastShooterTargetRpm) <= SHOT_READY_RPM;
+        boolean turretOnTarget = turretLocked();
+        if (!shotHeld) wheelBeeped = false;
+        if (wheelOnSpeed && !wheelBeeped) {
+            wheelBeeped = true;
+            beep(false);
+            android.util.Log.i("SHOT_READY", String.format("WHEEL READY rpm=%.0f target=%.0f",
+                    actualShooterRpm(), lastShooterTargetRpm));
+        }
+        if (!turretOnTarget) turretBeeped = false;
+        if (turretOnTarget && !turretBeeped) {
+            turretBeeped = true;
+            beep(true);
+        }
 
         // ---- Intake ----
         // Intake is deliberately available on BOTH pads: the driver can feed while moving.
@@ -686,7 +703,7 @@ public class CompetitionTeleOp extends OpMode {   // engine only: RedTeleOp / Bl
         telemetry.addData("table rpm  (want)", "%.0f", wantedRpm);
         telemetry.addData("wheel rpm   (now)", "%.0f%s", wheelNow, wheelReady ? "   READY" : "");
         telemetry.addData("shot trim (dpad)", "%+.0f rpm  ->  %.0f", shotPowerTrim * SHOOTER_RPM_AT_FULL_POWER, wantedRpm);
-        telemetry.addData("auto shoot (pad1 back)", (AUTO_SHOOT ? "ON  " : "OFF ") + (turretLocked() ? "(turret locked)" : "(waiting for lock)"));
+        telemetry.addData("shot ready", (wheelReady && turretLocked()) ? "FIRE" : (wheelReady ? "wheel ready, turret not locked" : "spinning up"));
         telemetry.addLine("==== TURRET ====");
         telemetry.addData("turret", "%s   angle %.0f / +/-%.0f%s",
                 turretLocked() ? "LOCKED" : (haveTag && freshTag() ? "TRACKING" : "NO TAG"),
@@ -864,10 +881,28 @@ public class CompetitionTeleOp extends OpMode {   // engine only: RedTeleOp / Bl
         return false;
     }
 
-    /** True when the turret is pointed at the hive closely enough to keep the wheel spinning. */
+    /**
+     * Ready signal: one blip = wheel on speed, two blips = turret locked. The Control Hub has no
+     * speaker, so the pad in the operator's hands is the reliable channel; a tone is attempted too.
+     */
+    private void beep(boolean turret) {
+        if (!READY_BEEPS) return;
+        try {
+            if (turret) gamepad1.rumbleBlips(2);
+            else gamepad1.rumble(140);
+        } catch (Exception ignored) { }
+        if (tone != null) {
+            try {
+                tone.startTone(turret ? android.media.ToneGenerator.TONE_PROP_BEEP2
+                        : android.media.ToneGenerator.TONE_PROP_BEEP, 140);
+            } catch (Exception ignored) { }
+        }
+    }
+
+    /** True when the turret is pointed at the hive closely enough to shoot. */
     private boolean turretLocked() {
         return haveTag && freshTag() && !aim.atLimit()
-                && Math.abs(tx - AIM_OFFSET_DEG) <= AUTO_SHOOT_LOCK_DEG;
+                && Math.abs(tx - AIM_OFFSET_DEG) <= TURRET_READY_DEG;
     }
 
     private boolean freshTag() {
