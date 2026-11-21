@@ -33,7 +33,7 @@ public class AutoShotTest extends OpMode {
     // ---- Limelight / red hive only ----
     public static String LIMELIGHT_NAME = "limelight";
     public static int PIPELINE = 1;
-    public static int[] HIVE_TAGS = {30, 31, 32, 33, 34};
+    public static int[] HIVE_TAGS = {30, 31, 32, 33};   // red hive; aim at the MIDPOINT of these
     public static double MAX_STALE_MS = 150;
     /** Smoothing on the measured range so the wheel cannot chase a one-frame jump. */
     public static double RANGE_FILTER = 0.25;
@@ -203,8 +203,9 @@ public class AutoShotTest extends OpMode {
         if (nowMs - lastLogMs > 1000) {
             lastLogMs = nowMs;
             android.util.Log.i("AUTOSHOT", String.format(
-                    "range=%.1f tag=%d fresh=%s tx=%.1f turret=%.0f table_rpm=%.0f wheel=%.0f shot=%s V=%.1f",
-                    smoothRange, tagId, fresh, tx, aim.angleDeg(), wantedRpm, wheelRpm, shotHeld, batteryVoltage));
+                    "range=%.1f tags=%d ids=%s fresh=%s tx=%.1f turret=%.0f table_rpm=%.0f wheel=%.0f shot=%s V=%.1f",
+                    smoothRange, Math.abs(tagId), java.util.Arrays.toString(HIVE_TAGS), fresh, tx,
+                    aim.angleDeg(), wantedRpm, wheelRpm, shotHeld, batteryVoltage));
         }
     }
 
@@ -266,23 +267,29 @@ public class AutoShotTest extends OpMode {
         List<LLResultTypes.FiducialResult> tags = result.getFiducialResults();
         if (tags == null || tags.isEmpty()) { haveTag = false; return; }
 
+        // Aim at the MIDPOINT of every visible hive tag, not at whichever one is closest:
+        // locking one tag points the barrel at the far-left or far-right edge of the hive.
         hiveTa = 0;
         tagCount = 0;
-        LLResultTypes.FiducialResult best = null;
+        double sumTx = 0, sumTy = 0, sumTa = 0;
         for (LLResultTypes.FiducialResult t : tags) {
             for (int id : HIVE_TAGS) {
                 if (t.getFiducialId() == id) {
                     tagCount++;
-                    if (t.getTargetArea() > hiveTa) { hiveTa = t.getTargetArea(); best = t; }
+                    sumTx += t.getTargetXDegrees();
+                    sumTy += t.getTargetYDegrees();
+                    sumTa += t.getTargetArea();
+                    break;
                 }
             }
         }
-        if (best == null) { haveTag = false; return; }
+        if (tagCount == 0) { haveTag = false; return; }
 
-        tx = best.getTargetXDegrees();
-        ty = best.getTargetYDegrees();
-        ta = best.getTargetArea();
-        tagId = best.getFiducialId();
+        tx = sumTx / tagCount;
+        ty = sumTy / tagCount;
+        ta = sumTa / tagCount;
+        hiveTa = ta;                       // mean area -> range to the middle of the hive
+        tagId = -tagCount;                 // negative = averaged over n tags (same convention as the TeleOp)
         lastSeenMs = System.currentTimeMillis();
         haveTag = true;
 

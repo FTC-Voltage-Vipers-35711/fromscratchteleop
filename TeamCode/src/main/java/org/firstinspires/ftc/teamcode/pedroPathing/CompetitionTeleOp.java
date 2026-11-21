@@ -129,7 +129,7 @@ public class CompetitionTeleOp extends OpMode {
 
     /** Hive tags used for the distance and the aim midpoint. */
     public static int[] BLUE_HIVE_TAGS = {38, 39, 40, 41, 42, 43, 44, 45};   // blue 2026-11-18
-    public static int[] RED_HIVE_TAGS = {30, 31, 32, 33, 34};   // red hive, four tags plus one
+    public static int[] RED_HIVE_TAGS = {30, 31, 32, 33};   // red hive (aim/range midpoint of these)
     public enum Alliance { BLUE, RED }
     public static Alliance ALLIANCE = Alliance.BLUE;            // blue loading zone start
     /** If no alliance tag is in view, still lock onto whatever AprilTag is there. */
