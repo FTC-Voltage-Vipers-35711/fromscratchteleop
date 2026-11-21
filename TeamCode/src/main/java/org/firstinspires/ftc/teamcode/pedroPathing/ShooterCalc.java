@@ -26,12 +26,15 @@ public final class ShooterCalc {
     /**
      * Calibration constant for d = DIST_K / sqrt(ta). 0 = not calibrated.
      *
-     * Same physical tag size on both hives (confirmed by the team), so one constant serves both:
-     * blue verified 48 -> 48.0 and 72 -> 72.0 at K = 3.57. A red reading came out ~15 % long,
-     * which is a VIEWING ANGLE effect, not tag size - tag area shrinks as the tag turns away, so
-     * area-based range must be taken square-on (tx near 0) or it reads too far.
+     * Same 3.25 in tags on both hives, but the measured constant still differs: a tag on an
+     * angled face is foreshortened, and area-based range inherits it as a constant scale error.
+     * Measured 2026-11-21 with a tape from the LENS:
+     *   blue  48 -> 48.0, 72 -> 72.0   => 3.57
+     *   red   48 -> ta 0.00435 (3.166), 72 -> ta 0.00203 (3.244)  => 3.20
+     * Both are only valid while that hive's tag mount stays put. Verify after any remount.
      */
-    public static double DIST_K = 3.57;   // 2026-11-20: 48 in lens->tag centre, ta=0.00552
+    public static double DIST_K = 3.57;
+    public static double DIST_K_RED = 3.20;
 
     // ---- Fixed hood geometry ----
     /** Hood angle above horizontal, degrees. Measure once; it does not move. */

@@ -316,6 +316,8 @@ public class CompetitionTeleOp extends OpMode {
     @Override
     public void init() {
         HIVE_TAGS = ALLIANCE == Alliance.RED ? RED_HIVE_TAGS : BLUE_HIVE_TAGS;
+        // The two hives have different geometry in front of the lens, so each has its own K.
+        ShooterCalc.DIST_K = ALLIANCE == Alliance.RED ? ShooterCalc.DIST_K_RED : 3.57;
         fieldAim.reset();
         try {
             limelight = hardwareMap.get(Limelight3A.class, LIMELIGHT_NAME);
