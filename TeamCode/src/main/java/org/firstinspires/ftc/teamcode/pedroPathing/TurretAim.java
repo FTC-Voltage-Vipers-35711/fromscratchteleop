@@ -36,6 +36,17 @@ public final class TurretAim {
 
     public static double MANUAL_POWER = 0.18;
 
+    // ---- Travel guard ----
+    /**
+     * The turret's home is BACKWARDS (shooter points opposite the intake). It may swing this far
+     * either side of that home and no further, so it can never spin round to the front.
+     * There is no encoder, so the angle is dead-reckoned from commanded power.
+     */
+    public static boolean LIMITS_ENABLED = true;
+    public static double LIMIT_DEG = 90;
+    /** Turret degrees per second at full servo power. Measure it. */
+    public static double DEG_PER_SEC = 90;
+
     // Search sweep when the tag is gone. Off: blind sweeping was not finding anything.
     public static boolean SEARCH_ENABLED = false;
     public static double SEARCH_POWER = 0.10;
@@ -54,6 +65,11 @@ public final class TurretAim {
     /** How long to stop after a stall before trying again. */
     public static double STALL_BACKOFF_MS = 400;
 
+    /** Dead-reckoned angle from the backwards home position. */
+    private double angleDeg;
+    private long lastAngleNs;
+    private boolean atLimit;
+
     private double lastErr;
     private double deriv;
     private double out;              // last commanded power (slew state)
@@ -68,6 +84,9 @@ public final class TurretAim {
     private boolean searching;
 
     public void reset() {
+        angleDeg = 0;
+        lastAngleNs = 0;
+        atLimit = false;
         lastErr = 0;
         lastImproveNs = 0;
         bestErr = 0;
@@ -79,6 +98,23 @@ public final class TurretAim {
         searchDir = 1;
         searchSwitchNs = 0;
         searching = false;
+    }
+
+    /** Dead-reckoned turret angle, degrees from the backwards home. */
+    public double angleDeg() {
+        return angleDeg;
+    }
+
+    /** True when the command was cut because the turret is at its +/-LIMIT_DEG stop. */
+    public boolean atLimit() {
+        return atLimit;
+    }
+
+    /** Re-zero the angle estimate: park the turret pointing backwards and call this. */
+    public void zeroAngle() {
+        angleDeg = 0;
+        lastAngleNs = 0;
+        atLimit = false;
     }
 
     /** True while it is backing off a mechanical stop. */
@@ -118,12 +154,12 @@ public final class TurretAim {
                     searchSwitchNs = now;
                 }
                 out = slew(out, searchDir * SEARCH_POWER, dt);
-                return out;
+                return guard(out);
             }
             // Brief gap between frames: hold the last command instead of dropping to zero.
-            if (lastFreshNs != 0 && (now - lastFreshNs) / 1e6 <= MAX_HOLD_MS) return out;
+            if (lastFreshNs != 0 && (now - lastFreshNs) / 1e6 <= MAX_HOLD_MS) return guard(out);
             out = slew(out, 0, dt);
-            return out;
+            return guard(out);
         }
 
         lastFreshNs = now;
@@ -133,7 +169,7 @@ public final class TurretAim {
             lastErr = errDeg;
             deriv = 0;
             out = slew(out, 0, dt);
-            return out;
+            return guard(out);
         }
 
         // Stall guard: pushing a stop never reduces the error, so stop wasting the servo.
@@ -163,7 +199,33 @@ public final class TurretAim {
         cmd = clamp(cmd, -MAX_POWER, MAX_POWER);
         if (Math.abs(cmd) > 1e-4 && Math.abs(cmd) < MIN_POWER) cmd = Math.signum(cmd) * MIN_POWER;
         out = slew(out, cmd, dt);
-        return out;
+        return guard(out);
+    }
+
+    /** Applies the travel guard to a command and updates the dead-reckoned angle. */
+    private double guard(double power) {
+        long now = System.nanoTime();
+        double dt = lastAngleNs == 0 ? 0 : Math.min((now - lastAngleNs) / 1e9, 0.2);
+        lastAngleNs = now;
+
+        if (!LIMITS_ENABLED) return power;
+
+        // Positive power rotates the turret in the direction that raises the angle.
+        double effective = Turret.INVERT ? -power : power;
+        angleDeg += effective * DEG_PER_SEC * dt;
+
+        if (angleDeg > LIMIT_DEG) {
+            angleDeg = LIMIT_DEG;
+            atLimit = effective > 0;
+            if (effective > 0) return 0;
+        } else if (angleDeg < -LIMIT_DEG) {
+            angleDeg = -LIMIT_DEG;
+            atLimit = effective < 0;
+            if (effective < 0) return 0;
+        } else {
+            atLimit = false;
+        }
+        return power;
     }
 
     /** Manual override (dpad). Still goes through the slew and needs no camera. */
@@ -174,7 +236,7 @@ public final class TurretAim {
         lastErr = 0;
         deriv = 0;
         out = slew(out, direction * MANUAL_POWER, dt);
-        return out;
+        return guard(out);
     }
 
     /** Stop and forget the integrator/derivative state. */

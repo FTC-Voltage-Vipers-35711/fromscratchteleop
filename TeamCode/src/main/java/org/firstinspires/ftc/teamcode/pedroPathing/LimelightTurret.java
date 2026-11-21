@@ -91,7 +91,7 @@ public class LimelightTurret extends OpMode {
     @Override
     public void loop() {
         if (gamepad1.aWasPressed()) aimEnabled = !aimEnabled;
-        if (gamepad1.xWasPressed()) aim.reset();
+        if (gamepad1.xWasPressed()) { aim.reset(); aim.zeroAngle(); }
 
         readTags();
 
@@ -120,6 +120,8 @@ public class LimelightTurret extends OpMode {
         telemetry.addData("aim error deg", err);
         telemetry.addData("power", power);
         telemetry.addData("state", aim.isSearching() ? "SEARCHING" : fresh ? "TRACKING" : "HOLD");
+        telemetry.addData("turret angle / limit", String.format("%.0f / +/-%.0f deg%s",
+                aim.angleDeg(), TurretAim.LIMIT_DEG, aim.atLimit() ? "  AT STOP" : ""));
         telemetry.addData("servo A / B", turret == null ? "-"
                 : String.format("%.3f / %.3f", turret.reported(), turret.reportedB()));
         telemetry.update();

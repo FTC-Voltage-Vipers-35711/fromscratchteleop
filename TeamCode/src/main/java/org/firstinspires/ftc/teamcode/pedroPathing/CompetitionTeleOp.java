@@ -390,7 +390,10 @@ public class CompetitionTeleOp extends OpMode {
         }
         if (gamepad1.leftStickButtonWasPressed()) shotPowerTrim = 0;
         if (gamepad2.yWasPressed()) AUTO_SHOOT = !AUTO_SHOOT;
-        if (gamepad1.leftStickButtonWasPressed() || gamepad2.leftStickButtonWasPressed()) aim.reset();
+        if (gamepad1.leftStickButtonWasPressed() || gamepad2.leftStickButtonWasPressed()) {
+            aim.reset();
+            aim.zeroAngle();          // turret must be parked backwards when this is pressed
+        }
 
         // ---- Speed paddles (drivetrain only) ----
         if (paddleRightPressed()) speedIndex = (speedIndex + 1) % SPEED_LEVELS.length;
@@ -607,6 +610,8 @@ public class CompetitionTeleOp extends OpMode {
         telemetry.addData("shooter power", shooterPower);
         telemetry.addData("turret power", turretPower);
         telemetry.addData("aim state", aim.isSearching() ? "SEARCHING" : "TRACKING");
+        telemetry.addData("turret angle / limit", String.format("%.0f / +/-%.0f deg%s",
+                aim.angleDeg(), TurretAim.LIMIT_DEG, aim.atLimit() ? "  AT STOP" : ""));
         telemetry.addData("field aim", String.format("%s | %d tags mapped | delta %.0f | start %.0f,%.0f",
                 fieldAim.isAnchored() ? "anchored" : "not anchored", TagMap.learnedCount(),
                 fieldAim.deltaDeg(), START_X, START_Y));
