@@ -69,13 +69,17 @@ public class CompetitionTeleOp extends OpMode {   // engine only: RedTeleOp / Bl
     public static double MAX_DRIVE_POWER = 1.00;   // always full power; the ramp is the only limit
 
     // ---- Exponential throttle ramp: hold the stick and power climbs 0.1 -> 0.8 over 6 s ----
-    public static boolean EXP_RAMP_ENABLED = true;
+    public static boolean EXP_RAMP_ENABLED = false;   // stick = command; no throttle delay
     /** Where the ramp starts, as a fraction of the driver's stick. */
     public static double RAMP_START = 0.14;
     /** Where the ramp tops out. */
     public static double RAMP_END = 1.00;
     /** Seconds to go from RAMP_START to RAMP_END. */
-    public static double RAMP_TIME_S = 2.5;   // faster than the 6 s belt-slip ramp, still soft on launch
+    public static double RAMP_TIME_S = 2.5;   // unused when EXP_RAMP_ENABLED is false
+    /** Power per second when the stick moves AWAY from zero: 4.0 reaches full in 0.25 s. */
+    public static double DRIVE_RAMP_UP_PER_SEC = 4.0;
+    /** Power per second when the stick returns or reverses: 18.0 stops in ~60 ms. */
+    public static double DRIVE_RAMP_DOWN_PER_SEC = 18.0;
     /** Sticks idle this long resets the ramp. */
     public static double RAMP_RESET_MS = 300;
     public static double HEADING_KP = 0.8;
@@ -502,14 +506,12 @@ public class CompetitionTeleOp extends OpMode {   // engine only: RedTeleOp / Bl
             lockActive = false;
         }
 
-        // Ramp every axis: belts slip on any power step, including release and strafe.
-        double rampPerSecond = 1.0 / Math.max(0.1, RAMP_SECONDS);
-        double driveStep = rampPerSecond * dt;
-        double turnStep = (turning ? rampPerSecond : TURN_HOLD_RAMP_PER_SECOND) * dt;
+        // Directional slew: a short soft start (belts) but a near-instant stop, so releasing the
+        // stick stops the robot instead of coasting for two seconds.
         double cap = Math.min(1.0, MAX_DRIVE_POWER);
-        slewForward = slew(slewForward, clamp(forwardCmd, -cap, cap), driveStep);
-        slewStrafe = slew(slewStrafe, clamp(strafeCmd, -cap, cap), driveStep);
-        slewTurn = slew(slewTurn, clamp(turnCmd, -cap, cap), turnStep);
+        slewForward = slewDir(slewForward, clamp(forwardCmd, -cap, cap), dt);
+        slewStrafe = slewDir(slewStrafe, clamp(strafeCmd, -cap, cap), dt);
+        slewTurn = slewDir(slewTurn, clamp(turnCmd, -cap, cap), dt);
 
         if (follower != null) follower.setTeleOpDrive(slewForward, slewStrafe, slewTurn, true);
 
@@ -900,6 +902,17 @@ public class CompetitionTeleOp extends OpMode {   // engine only: RedTeleOp / Bl
                         : android.media.ToneGenerator.TONE_PROP_BEEP, 140);
             } catch (Exception ignored) { }
         }
+    }
+
+    /**
+     * Slew one axis toward a target with different rates for speeding up and slowing down.
+     * The up rate keeps the belts from seeing a step; the down rate makes release feel immediate.
+     */
+    private static double slewDir(double current, double target, double dt) {
+        boolean speedingUp = Math.abs(target) > Math.abs(current)
+                && Math.signum(target) == Math.signum(current);
+        double rate = speedingUp ? DRIVE_RAMP_UP_PER_SEC : DRIVE_RAMP_DOWN_PER_SEC;
+        return slew(current, target, rate * dt);
     }
 
     /** True when the turret is pointed at the hive closely enough to shoot. */
