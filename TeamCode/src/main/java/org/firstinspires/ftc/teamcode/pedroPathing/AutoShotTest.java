@@ -1,7 +1,6 @@
 package org.firstinspires.ftc.teamcode.pedroPathing;
 
 import com.bylazar.configurables.annotations.Configurable;
-import com.pedropathing.follower.Follower;
 import com.qualcomm.hardware.limelightvision.LLResult;
 import com.qualcomm.hardware.limelightvision.LLResultTypes;
 import com.qualcomm.hardware.limelightvision.Limelight3A;
@@ -64,11 +63,13 @@ public class AutoShotTest extends OpMode {
     public static double REVERSE_FEED_POWER = -0.6;
     public static double TRIGGER_DEADBAND = 0.15;
 
-    private Follower follower;
     private Limelight3A limelight;
     private Turret turret;
     private final TurretAim aim = new TurretAim();
     private DcMotor shooterA, shooterB, intake;
+    // Drive motors by their REAL corners (the config names do not match: see AGENT_NOTES).
+    private DcMotor fl, fr, bl, br;
+    private double flSign = -1, frSign = 1, blSign = 1, brSign = 1;
 
     private double tx, ty, ta;
     private double hiveTa;
@@ -90,9 +91,8 @@ public class AutoShotTest extends OpMode {
         Turret.INVERT = false;
         Turret.ONLY = 0;
 
-        follower = Constants.createFollower(hardwareMap);
-        follower.setStartingPose(new com.pedropathing.geometry.Pose());
-        follower.setMaxPower(1.0);
+        attachDrive();
+        turret = Turret.find(hardwareMap);
 
         try {
             limelight = hardwareMap.get(Limelight3A.class, LIMELIGHT_NAME);
@@ -103,7 +103,6 @@ public class AutoShotTest extends OpMode {
             limelight = null;
         }
 
-        turret = Turret.find(hardwareMap);
         attachShooters();
         attachIntake();
 
@@ -121,8 +120,6 @@ public class AutoShotTest extends OpMode {
     public void start() {
         aim.reset();
         aim.zeroAngle();               // turret must be parked backwards
-        follower.setPose(new com.pedropathing.geometry.Pose());   // zero heading for the odometry
-        follower.setMaxPower(1.0);
         lastLogMs = 0;
     }
 
@@ -132,7 +129,6 @@ public class AutoShotTest extends OpMode {
         double dt = lastLoopNs == 0 ? 0.02 : Math.min((nowNano - lastLoopNs) / 1e9, 0.1);
         lastLoopNs = nowNano;
 
-        follower.update();
         readBattery();
         readTags();
 
@@ -148,7 +144,7 @@ public class AutoShotTest extends OpMode {
         slewF = slew(slewF, clamp(f, -MAX_DRIVE_POWER, MAX_DRIVE_POWER), step);
         slewS = slew(slewS, clamp(s, -MAX_DRIVE_POWER, MAX_DRIVE_POWER), step);
         slewT = slew(slewT, clamp(t, -MAX_DRIVE_POWER, MAX_DRIVE_POWER), step);
-        follower.setTeleOpDrive(slewF, slewS, slewT, true);
+        drive(slewF, slewS, slewT);
 
         // ---- turret ----
         if (gamepad1.aWasPressed()) aim.zeroAngle();      // park it backwards first
@@ -213,6 +209,42 @@ public class AutoShotTest extends OpMode {
     }
 
     // ---- helpers ----
+
+    /**
+     * Mecanum drive straight to the four motors, no odometry needed.
+     *
+     * The config names do not match the physical corners (verified with the Motor Direction Test):
+     * front_left_motor = FRONT-LEFT (reverse), front_right_motor = BACK-LEFT, back_left_motor =
+     * FRONT-RIGHT, back_right_motor = BACK-RIGHT.
+     */
+    private void drive(double forward, double strafe, double turn) {
+        // robot-centric mecanum: strafe positive = right, turn positive = CCW
+        setPower(fl, flSign * (forward - strafe - turn));
+        setPower(fr, frSign * (forward + strafe + turn));
+        setPower(bl, blSign * (forward + strafe - turn));
+        setPower(br, brSign * (forward - strafe + turn));
+    }
+
+    private void setPower(DcMotor m, double p) {
+        if (m != null) m.setPower(clamp(p, -1, 1));
+    }
+
+    private void attachDrive() {
+        fl = motorOrNull("front_left_motor");
+        bl = motorOrNull("front_right_motor");
+        fr = motorOrNull("back_left_motor");
+        br = motorOrNull("back_right_motor");
+    }
+
+    private DcMotor motorOrNull(String name) {
+        try {
+            DcMotor m = hardwareMap.get(DcMotor.class, name);
+            if (m != null) m.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.BRAKE);
+            return m;
+        } catch (Exception e) {
+            return null;
+        }
+    }
 
     private boolean shootable() {
         return smoothRange >= SHOOT_MIN_RANGE_IN && smoothRange <= SHOOT_MAX_RANGE_IN
@@ -341,7 +373,7 @@ public class AutoShotTest extends OpMode {
 
     @Override
     public void stop() {
-        if (follower != null) follower.setTeleOpDrive(0, 0, 0, true);
+        drive(0, 0, 0);
         if (turret != null) turret.stop();
         if (shooterA != null) shooterA.setPower(0);
         if (shooterB != null) shooterB.setPower(0);
