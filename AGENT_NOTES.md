@@ -73,7 +73,7 @@ TurretAim.KP/KD            0.03/0.008
 TurretAim.MAX_POWER        0.15      (0.35 browned out the Limelight)
 TurretAim.DEADBAND_DEG     2.5
 TurretAim.SEARCH_ENABLED   false
-ShooterCalc.DIST_K         2.59      (see Known wrong #1)
+ShooterCalc.DIST_K         3.57      (verified 48 in -> 48.0, 72 in -> 72.0)
 ShooterCalc.TABLE          {24:0.45, 48:0.60, 72:0.75, 96:0.90}  PLACEHOLDER
 CompetitionTeleOp.SHOOT_MODE        RANGE_POWER
 CompetitionTeleOp.SHOOTER_VOLTAGE_COMP  true, nominal 13.0 V
@@ -107,13 +107,11 @@ table bakes in sag.
 
 ## 5. Known wrong right now
 
-1. **`DIST_K` is off for the hive tags.** At a tape-measured 48 in the robot reported 68 in.
-   The formula is `range = DIST_K / sqrt(tag_area)`, so it scales linearly: the correct constant
-   is `DIST_K = 3.67 × 48/68 ≈ 2.59`. That value is now in the code but **unverified** — check
-   that 48 in reads 48 before trusting the shot table.
-   Root cause is almost certainly tag size: a tag half the linear size of the calibration tag
-   has a quarter of the area and reads twice as far. If the hive tags differ in size from the
-   tag used for calibration, calibrate with **the hive tag itself**.
+1. ~~**`DIST_K` is off for the hive tags.**~~ **Fixed 2026-11-20.** Hive tag measured at exactly
+   48 in (lens -> tag centre) read `ta = 0.00552` -> `DIST_K = 48 x sqrt(ta) = 3.57`. Verified at
+   72 in: `ta = 0.00246` -> reads 71.7-72.1 (spread is one tag vs two tags in frame). The inverse
+   square holds exactly (ta ratio 2.24 vs distance ratio squared 2.25), so no offset term is
+   needed. The old 2.59 came from scaling a 3.67 measured on a different-sized tag.
 2. **The shot table is a guess.** Those four rows were never measured.
 3. **`RATE_DEG_PER_SEC = 90`** (turret deg/s at full power) is a placeholder. Every integration
    of turret angle depends on it.
