@@ -13,6 +13,7 @@ public class BlueAutoLoadingZone extends AutoPathBase {
     @Override protected double viaExtendIn() { return 0.0; }      // movement as before
     @Override protected double waitForTagS() { return 18.0; }   // wait for the hive tag, then decide
     @Override protected boolean isBlue() { return true; }
+    @Override protected boolean rotate180() { return true; }   // half-turn: start at (83,12) facing +90
     @Override protected String autoName() { return "Blue Loading Zone"; }
     @Override protected double[][] waypoints() {
         return new double[][]{

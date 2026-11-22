@@ -99,8 +99,23 @@ public abstract class AutoPathBase extends OpMode {
     private String state = "INIT";
 
     // ---- field mirroring ----
+    /**
+     * How the blue variant is derived from the red waypoints.
+     *   default      : mirror across the field's vertical centre line (x -> 144 - x)
+     *   rotate180()  : half-turn about the field centre (x -> 144 - x, y -> 144 - y, heading + 180)
+     * The loading-zone paths are END-TO-END on the field, so they need the half-turn, not the
+     * vertical mirror - with the mirror the robot drove to the wrong side (2026-11-21).
+     */
+    protected boolean rotate180() { return false; }
+
     private Pose mirror(double x, double y, double headingDeg) {
-        if (isBlue()) return new Pose(FIELD_WIDTH_IN - x, y, Math.toRadians(180 - headingDeg));
+        if (isBlue()) {
+            if (rotate180()) {
+                return new Pose(FIELD_WIDTH_IN - x, FIELD_WIDTH_IN - y,
+                        Math.toRadians(headingDeg + 180));
+            }
+            return new Pose(FIELD_WIDTH_IN - x, y, Math.toRadians(180 - headingDeg));
+        }
         return new Pose(x, y, Math.toRadians(headingDeg));
     }
 
