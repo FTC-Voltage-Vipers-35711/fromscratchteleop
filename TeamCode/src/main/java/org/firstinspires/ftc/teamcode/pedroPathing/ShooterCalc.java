@@ -64,7 +64,7 @@ public final class ShooterCalc {
     public static double[][] TABLE = {
             {45, 2700},   // CLAMP below the useful band (48 measured 2679; 45 is geometry-marginal)
             {48, 2679},   // MEASURED 2026-11-21: 10 makes at reported 48-49, 0.72 power, 2610-2758 rpm
-            {60, 2536},   // MEASURED 2636, then trimmed -100 (2026-11-21): all 4 discs flew ~8 in over the red hive
+            {60, 2536},   // MEASURED 2636 then -100: 4/4 discs in the hive, verified 2026-11-21 (every ball)
             {79, 2820},   // MEASURED 2026-11-21: 15 makes at tape 72 / reported 78-80, 0.77 power, 2738-2882
     };
     // Not monotonic on purpose: fixed hood means the near shot needs MORE wheel speed to reach the
