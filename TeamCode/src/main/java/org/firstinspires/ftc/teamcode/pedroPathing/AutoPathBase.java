@@ -35,6 +35,12 @@ public abstract class AutoPathBase extends OpMode {
     /** Override true for the garden autos: shoot first, then drive. */
     protected boolean shootsFirst() { return false; }
 
+    /**
+     * Push the FINAL waypoint this many inches further along the last leg, so the robot finishes
+     * properly inside the parking zone instead of hanging one wheel over the line. 0 = no change.
+     */
+    protected double finalExtendIn() { return 0; }
+
     public static double FIELD_WIDTH_IN = 144;
     public static double ALIGN_IN = 1.5;
     public static double LEG_TIMEOUT_S = 9.0;
@@ -79,6 +85,11 @@ public abstract class AutoPathBase extends OpMode {
         return new Pose(x, y, Math.toRadians(headingDeg));
     }
 
+    /** Keep a field coordinate on the mat. */
+    private static double clampField(double v) {
+        return Math.max(0, Math.min(FIELD_WIDTH_IN, v));
+    }
+
     private static double wrap(double a) {
         while (a > Math.PI) a -= 2 * Math.PI;
         while (a <= -Math.PI) a += 2 * Math.PI;
@@ -90,6 +101,24 @@ public abstract class AutoPathBase extends OpMode {
         Pose[] p = new Pose[w.length];
         for (int i = 0; i < w.length; i++) p[i] = mirror(w[i][0], w[i][1], w[i][2]);
         startPose = p[0];
+
+        // Optional: carry the last point further along the last travel direction (parking).
+        double extend = finalExtendIn();
+        if (extend > 0 && p.length >= 2) {
+            Pose a = p[p.length - 2], b = p[p.length - 1];
+            double dx = b.getX() - a.getX(), dy = b.getY() - a.getY();
+            double len = Math.hypot(dx, dy);
+            if (len > 1e-6) {
+                Pose e = new Pose(
+                        clampField(b.getX() + dx / len * extend),
+                        clampField(b.getY() + dy / len * extend),
+                        b.getHeading());
+                android.util.Log.i("AUTO_PATH", String.format(
+                        "final point extended %.1f in: (%.1f, %.1f) -> (%.1f, %.1f)",
+                        extend, b.getX(), b.getY(), e.getX(), e.getY()));
+                p[p.length - 1] = e;
+            }
+        }
 
         legs = new PathChain[w.length - 1];
         double prevHeading = p[0].getHeading();
