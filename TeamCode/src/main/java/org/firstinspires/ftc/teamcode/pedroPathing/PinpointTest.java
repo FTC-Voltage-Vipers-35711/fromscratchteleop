@@ -18,7 +18,7 @@ import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
  *
  * logcat: PINPOINT_READ once a second, plus PINPOINT_EVENT on every state change.
  */
-@TeleOp(name = "Pinpoint Test", group = "Vision")
+@TeleOp(name = "Pinpoint Test", group = "9 Diagnostics")
 public class PinpointTest extends OpMode {
 
     public static String DEVICE_NAME = "pc";

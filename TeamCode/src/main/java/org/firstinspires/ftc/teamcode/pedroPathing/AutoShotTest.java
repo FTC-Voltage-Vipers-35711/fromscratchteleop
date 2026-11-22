@@ -27,7 +27,7 @@ import java.util.List;
  * for, the rpm the wheel is actually holding, and where the turret thinks it is.
  */
 @Configurable
-@TeleOp(name = "Auto Shot Test", group = "Vision")
+@TeleOp(name = "Auto Shot Test", group = "9 Diagnostics")
 public class AutoShotTest extends OpMode {
 
     // ---- Limelight / red hive only ----

@@ -8,7 +8,7 @@ import com.pedropathing.util.Timer;
 import com.qualcomm.robotcore.eventloop.opmode.Autonomous;
 import com.qualcomm.robotcore.eventloop.opmode.OpMode;
 
-@Autonomous(name = "First Pedro Pathing", group = "Autonomous")
+// unregistered: crashes on init (follower never created). Kept for reference.
 public class
 FirstPedropathing extends OpMode {
 

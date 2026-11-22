@@ -9,7 +9,7 @@ import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
  * Everything else lives in {@link CompetitionTeleOp}; this class only pins the alliance so a
  * match cannot be started against the wrong hive.
  */
-@TeleOp(name = "Red TeleOp", group = "Main")
+@TeleOp(name = "Red TeleOp", group = "1 Match")
 public class RedTeleOp extends CompetitionTeleOp {
 
     @Override

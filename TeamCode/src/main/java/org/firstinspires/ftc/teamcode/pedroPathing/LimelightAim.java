@@ -32,7 +32,7 @@ import java.util.List;
  *   dpad up/down = nudge turret angle by hand (1 deg)
  */
 @Configurable
-@TeleOp(name = "Limelight Aim", group = "Vision")
+@TeleOp(name = "Limelight Aim", group = "9 Diagnostics")
 public class LimelightAim extends OpMode {
 
     // ---- Limelight ----

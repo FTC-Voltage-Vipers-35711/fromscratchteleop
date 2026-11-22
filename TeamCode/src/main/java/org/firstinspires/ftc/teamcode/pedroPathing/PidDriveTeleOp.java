@@ -30,7 +30,7 @@ import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
  * Everything else here works.
  */
 @Configurable
-@TeleOp(name = "PID Drive TeleOp", group = "Pedro Pathing")
+@TeleOp(name = "PID Drive TeleOp", group = "9 Diagnostics")
 public class PidDriveTeleOp extends OpMode {
 
     // ---- Heading hold (PD). Units: radians in, motor power out. ----

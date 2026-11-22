@@ -3,7 +3,7 @@ package org.firstinspires.ftc.teamcode.pedroPathing;
 import com.qualcomm.robotcore.eventloop.opmode.Autonomous;
 
 /** RED, garden spawn. Waypoints from the Pedro visualizer, headings are assigned by the base. */
-@Autonomous(name = "Red Auto (Garden)", group = "Autonomous")
+@Autonomous(name = "Red Auto (Garden)", group = "1 Match")
 public class RedAutoGarden extends AutoPathBase {
     @Override protected boolean isBlue() { return false; }
     @Override protected boolean shootsFirst() { return true; }   // spin up + shoot the preload, then drive

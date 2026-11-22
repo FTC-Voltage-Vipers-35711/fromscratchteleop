@@ -32,7 +32,7 @@ import java.util.List;
  * {@code {distance_in, power}} form and can be pasted into the table as-is.
  */
 @Configurable
-@TeleOp(name = "Shooter Tune", group = "Vision")
+@TeleOp(name = "Shooter Tune", group = "9 Diagnostics")
 public class ShooterTune extends OpMode {
 
     public static String LIMELIGHT_NAME = "limelight";

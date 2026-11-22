@@ -102,7 +102,6 @@ public class CompetitionTeleOp extends OpMode {   // engine only: RedTeleOp / Bl
 
     /** Speed paddle steps, smallest first. */
     /** Kept for compatibility only: the driver no longer selects a speed, it is always full. */
-    public static double[] SPEED_LEVELS = {1.00};
 
     /**
      * True: M1/M2 are at their REV defaults, so right paddle arrives as Circle (b) and the
@@ -152,10 +151,8 @@ public class CompetitionTeleOp extends OpMode {   // engine only: RedTeleOp / Bl
     public static boolean AIM_AVERAGE_TAGS = true;
     public static int[] HIVE_TAGS = BLUE_HIVE_TAGS;
     /** Aim at the midpoint of the two hive tags instead of one of them. */
-    public static boolean AIM_HIVE_MIDPOINT = true;    // average the visible hive tags
     /** Keep a hive tag's last angle this long when it leaves the frame. */
     /** Short on purpose: a 3 s old angle is useless on a turning robot. */
-    public static double TAG_MEMORY_MS = 600;
 
     // ---- Flywheel encoder: goBILDA built-in, incremental, 28 CPR at the MOTOR shaft ----
     /** Counts per revolution of the motor shaft (goBILDA built-in encoder). */
@@ -268,9 +265,6 @@ public class CompetitionTeleOp extends OpMode {   // engine only: RedTeleOp / Bl
     public static double FF_SIGN = 1;
 
     /** Lost-target sweep. */
-    public static double SEARCH_POWER = 0.30;
-    public static double SEARCH_SWEEP_MS = 800;
-    public static double SEARCH_DELAY_MS = 500;
     /**
      * Camera-to-barrel angle. Aim until tx equals this instead of 0, so the CAMERA can be
      * mounted off to the side while the SHOOTER points where it should. 0 = camera is parallel
@@ -300,7 +294,6 @@ public class CompetitionTeleOp extends OpMode {   // engine only: RedTeleOp / Bl
     private double intakeCurrentA;
 
     private Mode mode = Mode.NORMAL;
-    private int speedIndex = 0;   // single speed now
 
     // Heading hold state
     private double targetHeading, prevHeading, headingRate;
@@ -345,7 +338,6 @@ public class CompetitionTeleOp extends OpMode {   // engine only: RedTeleOp / Bl
 
     // Per-hive-tag angle memory, so the midpoint does not jump when one tag leaves the frame.
     private final double[] hiveTxMem = {Double.NaN, Double.NaN};
-    private final long[] hiveStamp = {0, 0};
     private long lastSeenMs;
     private long lastLogMs;
 
@@ -1302,10 +1294,7 @@ public class CompetitionTeleOp extends OpMode {   // engine only: RedTeleOp / Bl
     /** Integrator clamp, rpm-seconds. Big enough to cover a 15 % pack error, small enough to unwind. */
     public static double RPM_INTEGRAL_MAX = 1500;
     /** Kept for compatibility with older OpModes; the new law has no boost/brake phases. */
-    public static boolean SPINUP_BOOST = false;
-    public static boolean SPINDOWN_BRAKE = false;
     /** Sentinel key meaning "last thing sent was the boost". */
-    private static final double BOOST_KEY = -999;
 
     /**
      * Wheel control.

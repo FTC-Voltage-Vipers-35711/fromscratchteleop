@@ -15,7 +15,7 @@ import com.qualcomm.robotcore.hardware.DcMotorEx;
  *   turn  L : FL- FR+ BL- BR+      (left side backward, right side forward)
  * Report the numbers shown for each, and which way each wheel physically rolls.
  */
-@TeleOp(name = "Drive Mix Diagnostic", group = "Pedro Pathing")
+@TeleOp(name = "Drive Mix Diagnostic", group = "9 Diagnostics")
 public class DriveMixDiagnostic extends OpMode {
     private static final double P = 0.3;
     private Follower follower;

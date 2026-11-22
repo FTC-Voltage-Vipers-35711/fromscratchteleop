@@ -25,7 +25,7 @@ import java.util.List;
  * servo firmware, not this code.
  */
 @Configurable
-@TeleOp(name = "Limelight Turret", group = "Vision")
+@TeleOp(name = "Limelight Turret", group = "9 Diagnostics")
 public class LimelightTurret extends OpMode {
 
     public static String LIMELIGHT_NAME = "limelight";

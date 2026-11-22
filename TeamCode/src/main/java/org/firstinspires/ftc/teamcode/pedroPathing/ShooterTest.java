@@ -12,7 +12,7 @@ import com.qualcomm.robotcore.hardware.DcMotor;
  * Both wheels should spin the SAME way (into the hood). If one blows backwards, flip
  * LimelightAim.SHOOTER_B_REVERSED (this test uses the same flag).
  */
-@TeleOp(name = "Shooter Test", group = "Vision")
+@TeleOp(name = "Shooter Test", group = "9 Diagnostics")
 public class ShooterTest extends OpMode {
 
     private DcMotor a, b;

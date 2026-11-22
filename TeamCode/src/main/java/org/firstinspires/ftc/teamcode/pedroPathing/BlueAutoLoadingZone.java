@@ -3,7 +3,7 @@ package org.firstinspires.ftc.teamcode.pedroPathing;
 import com.qualcomm.robotcore.eventloop.opmode.Autonomous;
 
 /** BLUE, loading-zone spawn: the red waypoints mirrored across the field centre line. */
-@Autonomous(name = "Blue Auto (Loading Zone)", group = "Autonomous")
+@Autonomous(name = "Blue Auto (Loading Zone)", group = "1 Match")
 public class BlueAutoLoadingZone extends AutoPathBase {
     @Override protected boolean shootsFirst() { return true; }
     @Override protected double finalExtendIn() { return -7.0; }   // stop 7 in short of the wall

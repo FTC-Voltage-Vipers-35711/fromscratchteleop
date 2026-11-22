@@ -6,7 +6,7 @@ import com.qualcomm.robotcore.eventloop.opmode.Autonomous;
  * BLUE, garden spawn. Same waypoints as Red Garden (start bottom-left, travel LEFT); only the
  * hive it shoots at is blue. No mirroring.
  */
-@Autonomous(name = "Blue Auto (Garden)", group = "Autonomous")
+@Autonomous(name = "Blue Auto (Garden)", group = "1 Match")
 public class BlueAutoGarden extends AutoPathBase {
     @Override protected boolean isBlue() { return true; }
 

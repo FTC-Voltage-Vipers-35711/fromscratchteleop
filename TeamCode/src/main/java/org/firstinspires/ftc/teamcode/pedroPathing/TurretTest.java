@@ -20,7 +20,7 @@ import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
  * continuous-mode servo: 0.0 means full speed, 0.5 means stop. That is exactly why a position
  * command of 0.0 made it run away.
  */
-@TeleOp(name = "Turret Test", group = "Vision")
+@TeleOp(name = "Turret Test", group = "9 Diagnostics")
 public class TurretTest extends OpMode {
 
     /** Jog rate for position-mode servos, degrees per second. */
