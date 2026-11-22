@@ -11,7 +11,7 @@ public class BlueAutoLoadingZone extends AutoPathBase {
     @Override protected double autoAimOffsetDeg() { return 2.0; } // nudge off the right edge
     @Override protected double autoRpmTrim() { return 0.0; }      // power unchanged
     @Override protected double viaExtendIn() { return 0.0; }      // movement as before
-    @Override protected double waitForTagS() { return 15.0; }   // wait for the hive tag, then decide
+    @Override protected double waitForTagS() { return 18.0; }   // wait for the hive tag, then decide
     @Override protected boolean isBlue() { return true; }
     @Override protected String autoName() { return "Blue Loading Zone"; }
     @Override protected double[][] waypoints() {
