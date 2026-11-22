@@ -66,7 +66,7 @@ public class CompetitionTeleOp extends OpMode {   // engine only: RedTeleOp / Bl
     public static double RAMP_SECONDS = 2.0;
 
     /** Hard ceiling on drivetrain power, on top of the paddle level. Belts slip near 100%. */
-    public static double MAX_DRIVE_POWER = 0.80;   // hard speed cap
+    public static double MAX_DRIVE_POWER = 0.70;   // hard speed cap
 
     // ---- Exponential throttle ramp: hold the stick and power climbs 0.1 -> 0.8 over 6 s ----
     public static boolean EXP_RAMP_ENABLED = false;   // no throttle build-up
@@ -198,10 +198,10 @@ public class CompetitionTeleOp extends OpMode {   // engine only: RedTeleOp / Bl
     public static boolean READY_BEEPS = true;
     public static double TURRET_READY_DEG = 2.5;
     /**
-     * Idle the wheel at the table rpm whenever the turret is locked on the hive, so pulling the
-     * trigger fires instantly instead of waiting for spin-up. Pad1 BACK toggles it per run.
+     * Idle spin. OFF: the wheel runs only while the right trigger is held, per the driver's call.
+     * Pad1 BACK flips it at runtime if you ever want the old hands-off behaviour back.
      */
-    public static boolean AUTO_SHOOT = true;
+    public static boolean AUTO_SHOOT = false;
     /** "Locked" for the idle spin: tx inside this band, degrees. */
     public static double AUTO_SHOOT_LOCK_DEG = 8.0;
     /** Two tags in frame make the range jump; latch it when the shot starts so speed cannot change. */
@@ -743,7 +743,8 @@ public class CompetitionTeleOp extends OpMode {   // engine only: RedTeleOp / Bl
         telemetry.addData("table rpm  (want)", "%.0f", wantedRpm);
         telemetry.addData("wheel rpm   (now)", "%.0f%s", wheelNow, wheelReady ? "   READY" : "");
         telemetry.addData("shot trim (dpad)", "%+.0f rpm  ->  %.0f", shotPowerTrim * SHOOTER_RPM_AT_FULL_POWER, wantedRpm);
-        telemetry.addData("shot ready", (wheelReady && turretLocked()) ? "FIRE" : (wheelReady ? "wheel ready, turret not locked" : "spinning up"));
+        telemetry.addData("shot ready", (wheelReady && turretLocked()) ? ">>> FIRE <<<"
+                : (wheelReady ? "wheel ready, turret not locked" : "spinning up"));
         telemetry.addData("auto shoot (pad1 back)", (AUTO_SHOOT ? "ON  " : "OFF ") + (turretLocked() ? "(turret locked)" : "(waiting for lock)"));
         telemetry.addLine("==== TURRET ====");
         telemetry.addData("turret", "%s   angle %.0f / +/-%.0f%s",
@@ -763,7 +764,9 @@ public class CompetitionTeleOp extends OpMode {   // engine only: RedTeleOp / Bl
         telemetry.addData("shot trim (dpad)", String.format("%+.3f -> %.3f", shotPowerTrim, clamp(tablePower + shotPowerTrim, 0, 1)));
         telemetry.addData("shoot mode", SHOOT_MODE + (rangeReady ? "" : " (no range: calibrate DIST_K)"));
         telemetry.addData("flywheel mode", encoderFeedback ? "closed loop" : "OPEN LOOP (no encoder feedback)");
-        telemetry.addData("battery V", String.format("%.1f  (shot scaled from %.1f V)", batteryVoltage, SHOOTER_NOMINAL_VOLTAGE));
+        telemetry.addData("battery V", String.format("%.1f  -> power x%.2f  (nominal %.1f V)",
+                batteryVoltage, SHOOTER_VOLTAGE_COMP && batteryVoltage > SHOOTER_MIN_VOLTAGE
+                        ? SHOOTER_NOMINAL_VOLTAGE / batteryVoltage : 1.0, SHOOTER_NOMINAL_VOLTAGE));
         telemetry.addData("shooter motors", shooterNames());
         telemetry.addData("DIST_K", ShooterCalc.DIST_K);
         telemetry.addData("dist K", ShooterCalc.DIST_K);
