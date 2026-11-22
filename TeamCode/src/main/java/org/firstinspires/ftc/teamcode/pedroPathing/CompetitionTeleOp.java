@@ -87,18 +87,8 @@ public class CompetitionTeleOp extends OpMode {   // engine only: RedTeleOp / Bl
     public static double DRIVE_RAMP_DOWN_PER_SEC = 6.0;    // release in ~75 ms, no coast
     /** Sticks idle this long resets the ramp. */
     public static double RAMP_RESET_MS = 300;
-    public static double HEADING_KP = 0.8;
-    public static double HEADING_KD = 0.15;
-    public static double HEADING_MAX_POWER = 0.55;
-    public static double HEADING_DEADBAND_RAD = Math.toRadians(0.5);
-    public static double HEADING_RATE_DEADBAND = 0.10;
-    /** Integral term: needed because belt stiction swallows small P outputs. */
-    public static double HEADING_KI = 0.25;
-    public static double HEADING_INTEGRAL_MAX = 4.0;
-    public static double TURN_HOLD_RAMP_PER_SECOND = 6.0;   // heading-hold output only
-    public static double LINE_KP = 0.04;
-    public static double LINE_MAX_POWER = 0.25;
-    public static double LINE_RELOCK_INCHES = 10;
+    // Heading PID and straight-line lock were REMOVED 2026-11-21: drivers want raw stick control.
+    // If they are ever wanted back, restore the constants and the block from git history.
 
     /** Speed paddle steps, smallest first. */
     /** Kept for compatibility only: the driver no longer selects a speed, it is always full. */
@@ -500,54 +490,12 @@ public class CompetitionTeleOp extends OpMode {   // engine only: RedTeleOp / Bl
         double strafe = driveAllowed ? deadband(-gamepad2.left_stick_x) * driveScale : 0;
         double turnStick = driveAllowed ? deadband(-gamepad2.right_stick_x) * driveScale : 0;
 
-        // Rate is updated every loop: leaving it stale made the D term kick on release.
-        double rawRateAll = wrapPi(heading - prevHeading) / Math.max(dt, 1e-3);
-        headingRate = 0.3 * headingRate + 0.7 * rawRateAll;
-
-        boolean turning = Math.abs(turnStick) > 0;
-        double turnCmd;
-        double headingError = 0;
-        if (turning || !driveAllowed) {
-            targetHeading = heading;
-            headingIntegral = 0;      // stick/paused: do not carry wound-up integral into the release
-            turnCmd = turnStick;
-        } else {
-            headingError = wrapPi(targetHeading - heading);
-            boolean settled = Math.abs(headingError) < HEADING_DEADBAND_RAD
-                    && Math.abs(headingRate) < HEADING_RATE_DEADBAND;
-            if (settled) headingIntegral = 0;
-            else headingIntegral = clamp(headingIntegral + headingError * dt, -HEADING_INTEGRAL_MAX, HEADING_INTEGRAL_MAX);
-            turnCmd = settled ? 0 : clamp(HEADING_KP * headingError + HEADING_KI * headingIntegral
-                            - HEADING_KD * headingRate,
-                    -HEADING_MAX_POWER, HEADING_MAX_POWER);
-        }
+        // No heading PID, no straight-line lock: the right stick IS the turn command.
+        // (Was: heading hold + line lock, both removed 2026-11-21 - drivers want raw control.)
+        double turnCmd = turnStick;
+        double headingError = 0;          // kept for telemetry compatibility
         prevHeading = heading;
-
-        // Straight-line lock while driving straight
-        boolean forwardOnly = driveAllowed && !turning && forward != 0 && strafe == 0;
-        boolean strafeOnly = driveAllowed && !turning && strafe != 0 && forward == 0;
         double forwardCmd = forward, strafeCmd = strafe;
-        if (follower != null && (forwardOnly || strafeOnly)) {
-            if (!lockActive) {
-                lockActive = true;
-                lockX = follower.getPose().getX();
-                lockY = follower.getPose().getY();
-            }
-            double dx = follower.getPose().getX() - lockX;
-            double dy = follower.getPose().getY() - lockY;
-            double cross = forwardOnly
-                    ? dx * -Math.sin(heading) + dy * Math.cos(heading)
-                    : dx * Math.cos(heading) + dy * Math.sin(heading);
-            if (Math.abs(cross) > LINE_RELOCK_INCHES) {
-                lockX = follower.getPose().getX();
-                lockY = follower.getPose().getY();
-                cross = 0;
-            }
-            double correction = clamp(-LINE_KP * cross, -LINE_MAX_POWER, LINE_MAX_POWER);
-            if (forwardOnly) strafeCmd += correction; else forwardCmd += correction;
-        } else {
-            lockActive = false;
-        }
 
         // No limiter, no ramp: the stick is the command. DRIVE_SLEW_ENABLED brings the soft start
         // back if the belts start slipping again.
@@ -811,7 +759,6 @@ public class CompetitionTeleOp extends OpMode {   // engine only: RedTeleOp / Bl
         telemetry.addData("mode / speed", mode + "   " + Math.round(speedScale * rampScale * 100) + "%");
         telemetry.addLine("---- DRIVE ----");
         telemetry.addData("throttle ramp", String.format("%.2f -> %.2f over %.0f s", rampScale, RAMP_END, RAMP_TIME_S));
-        telemetry.addData("heading error deg", Math.toDegrees(headingError));
         telemetry.addLine("---- MECH ----");
         telemetry.addData("tag id", haveTag ? (tagId < 0 ? "midpoint x" + (-tagId) : tagId) : -1);
         telemetry.addData("tx deg", tx);
