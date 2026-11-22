@@ -324,6 +324,8 @@ public class CompetitionTeleOp extends OpMode {   // engine only: RedTeleOp / Bl
     private boolean shotLatched;
     private boolean wheelBeeped, turretBeeped, feedBlockLogged, lastShotHeld, lastFeedOn, lastLocked, staleLogged;
     private long wheelBandSinceMs;
+    private double rpmIntegral;
+    private long lastShooterNs;
     private android.media.ToneGenerator tone;
     private double shotLatchPower, shotLatchRpm, shotLatchTrim = Double.NaN;
 
@@ -871,11 +873,10 @@ public class CompetitionTeleOp extends OpMode {   // engine only: RedTeleOp / Bl
 
             // One line per second that answers "why did/didn't it shoot".
             android.util.Log.i("SHOT_TELEM", String.format(
-                    "want=%.0f now=%.0f ready=%s lock=%s tx=%.1f range=%.1f trig=%s bumper=%s auto=%s feed=%.2f feedOk=%s trip=%s V=%.1f ffVolt=%.2f",
+                    "want=%.0f now=%.0f ready=%s lock=%s tx=%.1f range=%.1f trig=%s bumper=%s auto=%s feed=%.2f feedOk=%s trip=%s V=%.1f rInteg=%.0f",
                     wantedRpm, actualShooterRpm(), wheelSettled(), turretLocked(), tx, range,
                     shotHeld, gamepad1.right_bumper, AUTO_SHOOT, intakePower, feedReady, intakeTripped, batteryVoltage,
-                    SHOOTER_VOLTAGE_COMP && batteryVoltage > SHOOTER_MIN_VOLTAGE
-                            ? Math.min(1.15, Math.max(0.85, SHOOTER_NOMINAL_VOLTAGE / batteryVoltage)) : 1.0));
+                    rpmIntegral));
 
             // Edge events only: these are what a match log is actually read for.
             if (shotHeld != lastShotHeld) {
@@ -1294,8 +1295,12 @@ public class CompetitionTeleOp extends OpMode {   // engine only: RedTeleOp / Bl
         ffPower = clamp(FF_SIGN * wantRate / TURRET_RATE_DEG_PER_SEC, -FF_MAX_POWER, FF_MAX_POWER);
     }
 
-    /** Power added per rpm of error, on top of the feed-forward. 0.0012 = full power at ~830 rpm off. */
-    public static double RPM_P_GAIN = 0.0006;   // was 0.0012; that hunted around the target
+    /** Power added per rpm of error, on top of the feed-forward. */
+    public static double RPM_P_GAIN = 0.0008;
+    /** Power per rpm-second of accumulated error. Removes the standing error P alone cannot. */
+    public static double RPM_I_GAIN = 0.0006;
+    /** Integrator clamp, rpm-seconds. Big enough to cover a 15 % pack error, small enough to unwind. */
+    public static double RPM_INTEGRAL_MAX = 1500;
     /** Kept for compatibility with older OpModes; the new law has no boost/brake phases. */
     public static boolean SPINUP_BOOST = false;
     public static boolean SPINDOWN_BRAKE = false;
@@ -1316,6 +1321,10 @@ public class CompetitionTeleOp extends OpMode {   // engine only: RedTeleOp / Bl
      * error produces less than feed-forward, so the wheel coasts off), and nothing switches modes.
      */
     private void setShooterSpeed(double power, double rpm) {
+        long nowNs = System.nanoTime();
+        double dtSeconds = lastShooterNs == 0 ? 0.02 : Math.min((nowNs - lastShooterNs) / 1e9, 0.1);
+        lastShooterNs = nowNs;
+        if (rpm <= 0) rpmIntegral = 0;
         if (rpm > 0 && !encoderFeedback) {
             // No encoder: power for the requested speed, clamped. Without this the P law sees
             // measured=0 forever and slams full power.
@@ -1325,13 +1334,14 @@ public class CompetitionTeleOp extends OpMode {   // engine only: RedTeleOp / Bl
         }
         if (rpm > 0) {
             double measured = Math.abs(actualShooterRpm());
-            // Feed-forward is defined at SHOOTER_NOMINAL_VOLTAGE on a healthy pack. A fresh pack
-            // makes the same power spin faster, which is what "way faster on a fresh battery"
-            // was. Scale ONLY the ff term by the measured pack, and let the P term do the rest.
-            double voltScale = SHOOTER_VOLTAGE_COMP && batteryVoltage > SHOOTER_MIN_VOLTAGE
-                    ? clamp(SHOOTER_NOMINAL_VOLTAGE / batteryVoltage, 0.85, 1.15) : 1.0;
-            double ff = clamp(rpm / SHOOTER_RPM_AT_FULL_POWER * voltScale, 0, 1);
-            double cmd = clamp(ff + RPM_P_GAIN * (rpm - measured), 0, 1);
+            // PI on the encoder. P alone leaves a standing error equal to the feed-forward error
+            // divided by the gain - on a sagging pack that was ~220 rpm too fast (logged
+            // 2026-11-21: "still shoots way too hot"). The integrator is what makes the wheel
+            // battery-independent: it walks the command to whatever power actually produces rpm.
+            double ff = clamp(rpm / SHOOTER_RPM_AT_FULL_POWER, 0, 1);
+            double err = rpm - measured;
+            rpmIntegral = clamp(rpmIntegral + err * dtSeconds, -RPM_INTEGRAL_MAX, RPM_INTEGRAL_MAX);
+            double cmd = clamp(ff + RPM_P_GAIN * err + RPM_I_GAIN * rpmIntegral, 0, 1);
             closedLoopRpm = true;
             applyWheelPower(cmd);
             lastShooterPower = 10000 + Math.round(rpm / 10.0) * 10;   // for telemetry only
