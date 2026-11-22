@@ -91,6 +91,7 @@ public abstract class AutoPathBase extends OpMode {
     private PathChain[] legs;
     private Pose startPose;
     private int legIndex;
+    private long lastPosLogMs;
     private boolean timedOut;
 
     private Limelight3A limelight;
@@ -318,6 +319,9 @@ public abstract class AutoPathBase extends OpMode {
         if (legIndex >= legs.length) { state = "DONE"; return; }
         // Ramp once, on the first leg only. Re-ramping dropped power to 0.05 for the second leg,
         // which is why the turn into parking crawled.
+        android.util.Log.i("AUTO_LEG", String.format("leg %d start pose x=%.1f y=%.1f h=%.0f",
+                legIndex + 1, follower.getPose().getX(), follower.getPose().getY(),
+                Math.toDegrees(follower.getPose().getHeading())));
         if (legIndex == 0) Ramp.reset();
         follower.followPath(legs[legIndex], true);
         state = "LEG " + (legIndex + 1) + "/" + legs.length;
@@ -476,6 +480,15 @@ public abstract class AutoPathBase extends OpMode {
                 }
                 break;
             }
+        }
+
+        long nowMs2 = System.currentTimeMillis();
+        if (nowMs2 - lastPosLogMs > 1000) {
+            lastPosLogMs = nowMs2;
+            android.util.Log.i("AUTO_POS", String.format(
+                    "phase=%s leg=%d x=%.1f y=%.1f h=%.0f busy=%s state=%s",
+                    phase, legIndex, follower.getPose().getX(), follower.getPose().getY(),
+                    Math.toDegrees(follower.getPose().getHeading()), follower.isBusy(), state));
         }
 
         telemetry.addData("auto", autoName());
