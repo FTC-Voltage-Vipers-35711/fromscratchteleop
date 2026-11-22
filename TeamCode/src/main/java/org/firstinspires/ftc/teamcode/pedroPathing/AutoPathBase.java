@@ -35,8 +35,12 @@ public abstract class AutoPathBase extends OpMode {
     /** Aim bias for the auto shot, degrees. Positive aims further LEFT (stops with tx = +offset). */
     protected double autoAimOffsetDeg() { return 0; }
 
-    /** Added to the table rpm for the auto shot. Negative = slower = drops lower on the hive. */
-    protected double autoRpmTrim() { return 0; }
+    /**
+     * Added to the table rpm for the auto shot. Negative = slower = lands lower on the hive.
+     * Autos default to -120 rpm: the table was tuned in TeleOp (ammo fed by hand) and in an auto
+     * the disc sits in the wheel differently, so the same rpm lands ON TOP of the hive.
+     */
+    protected double autoRpmTrim() { return -120.0; }
 
     /** Push every INTERMEDIATE waypoint this far along its incoming leg (0 = untouched). */
     protected double viaExtendIn() { return 0; }

@@ -9,7 +9,6 @@ public class BlueAutoLoadingZone extends AutoPathBase {
     @Override protected double finalExtendIn() { return -7.0; }   // stop 7 in short of the wall
     @Override protected double alignIn() { return 0.8; }          // tighter, faster turn
     @Override protected double autoAimOffsetDeg() { return 2.0; } // nudge off the right edge
-    @Override protected double autoRpmTrim() { return 0.0; }      // power unchanged
     @Override protected double viaExtendIn() { return 0.0; }      // movement as before
     @Override protected double waitForTagS() { return 18.0; }   // wait for the hive tag, then decide
     @Override protected boolean isBlue() { return true; }
