@@ -66,7 +66,7 @@ public class CompetitionTeleOp extends OpMode {   // engine only: RedTeleOp / Bl
     public static double RAMP_SECONDS = 2.0;
 
     /** Hard ceiling on drivetrain power, on top of the paddle level. Belts slip near 100%. */
-    public static double MAX_DRIVE_POWER = 0.70;   // hard speed cap
+    public static double MAX_DRIVE_POWER = 0.45;   // hard speed cap
 
     // ---- Exponential throttle ramp: hold the stick and power climbs 0.1 -> 0.8 over 6 s ----
     public static boolean EXP_RAMP_ENABLED = false;   // no throttle build-up
