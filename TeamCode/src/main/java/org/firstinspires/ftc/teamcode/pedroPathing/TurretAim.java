@@ -26,7 +26,7 @@ public final class TurretAim {
 
     public static double KP = 0.030;          // power per degree of error
     public static double KD = 0.010;          // power per (degree/second)
-    public static double MAX_POWER = 0.15;   // 0.35 browned out the hub's 5V rail (Limelight dropped)
+    public static double MAX_POWER = 0.22;   // 0.15 was too slow to lock; 0.35 browned out the 5V rail
     /** Inside this the turret stops. */
     public static double DEADBAND_DEG = 2.5;
     /** Maximum change of servo power per second: stops any step and any slam. */

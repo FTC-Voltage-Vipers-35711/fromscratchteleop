@@ -1200,73 +1200,46 @@ public class CompetitionTeleOp extends OpMode {   // engine only: RedTeleOp / Bl
         ffPower = clamp(FF_SIGN * wantRate / TURRET_RATE_DEG_PER_SEC, -FF_MAX_POWER, FF_MAX_POWER);
     }
 
-    /** Full power until the wheel is this far below the target, then closed loop takes over. */
-    public static boolean SPINUP_BOOST = true;
-    public static double SPINUP_BOOST_RPM = 900;   // hand over EARLY: full power overshoots a flywheel
-    /** Above the target by this much the loop does not brake, so cut power and let it coast down. */
-    public static boolean SPINDOWN_BRAKE = true;
-    public static double SPINDOWN_BRAKE_RPM = 60;
-    public static double SPINDOWN_BRAKE_POWER = -0.60;   // ceiling for the proportional brake
+    /** Power added per rpm of error, on top of the feed-forward. 0.0012 = full power at ~830 rpm off. */
+    public static double RPM_P_GAIN = 0.0012;
+    /** Kept for compatibility with older OpModes; the new law has no boost/brake phases. */
+    public static boolean SPINUP_BOOST = false;
+    public static boolean SPINDOWN_BRAKE = false;
     /** Sentinel key meaning "last thing sent was the boost". */
     private static final double BOOST_KEY = -999;
 
+    /**
+     * Wheel control.
+     *
+     * ONE continuous power law, not a boost->velocity handover. The handover was a seam: full power
+     * below (target - SPINUP_BOOST_RPM), then setVelocity() above it, so the loop bounced between
+     * "slam power" and "cancel that, use the PID" right at the boundary and the wheel froze at
+     * ~1600 rpm forever (logged 2026-11-21). This has no seam:
+     *
+     *   power = feed-forward(rpm / full-power rpm) + RPM_P_GAIN * (rpm - measured)
+     *
+     * The feed-forward gets close from a standstill, the P term drives both up AND down (a negative
+     * error produces less than feed-forward, so the wheel coasts off), and nothing switches modes.
+     */
     private void setShooterSpeed(double power, double rpm) {
-        // From a standstill the REV velocity loop accelerates gently. Drive full power until the
-        // wheel is within SPINUP_BOOST_RPM of the target - that is torque-limited, not loop-limited,
-        // so the shot is ready about twice as fast - then hand over to closed loop to settle.
-        if (rpm > 0 && SPINUP_BOOST) {
+        if (rpm > 0) {
             double measured = Math.abs(actualShooterRpm());
-            if (measured < rpm - SPINUP_BOOST_RPM) {
-                if (lastShooterPower != BOOST_KEY) {
-                    lastShooterPower = BOOST_KEY;
-                    double p = LimelightAim.SHOOTER_INVERT ? -1 : 1;
-                    if (shooterA != null) shooterA.setPower(p);
-                    if (shooterB != null) shooterB.setPower(LimelightAim.SHOOTER_B_REVERSED ? -p : p);
-                    lastShooterTargetRpm = rpm;
-                }
-                return;
-            }
-            // Above the target the loop will not brake, so the wheel coasts for seconds. Cut power
-            // (or reverse briefly when it is far over) until it falls back into the band.
-            if (SPINDOWN_BRAKE && measured > rpm + SPINDOWN_BRAKE_RPM) {
-                // Proportional brake: 1 % power per 25 rpm over, capped. A fixed step chatters.
-                double brake = clamp(-(measured - rpm) / 2500.0, SPINDOWN_BRAKE_POWER, 0);
-                lastShooterPower = BOOST_KEY + 1;      // recomputed every loop, so no key caching
-                double bp = LimelightAim.SHOOTER_INVERT ? -brake : brake;
-                if (shooterA != null) shooterA.setPower(bp);
-                if (shooterB != null) shooterB.setPower(LimelightAim.SHOOTER_B_REVERSED ? -bp : bp);
-                lastShooterTargetRpm = rpm;
-                return;
-            }
-        }
-        double key = rpm > 0 ? 10000 + Math.round(rpm / 10.0) * 10 : power;
-        if (key == lastShooterPower) return;
-        lastShooterPower = key;
-
-        double scaled = scaleForBattery(power);
-        double p = LimelightAim.SHOOTER_INVERT ? -scaled : scaled;
-        DcMotorEx a = shooterA instanceof DcMotorEx ? (DcMotorEx) shooterA : null;
-        DcMotorEx b = shooterB instanceof DcMotorEx ? (DcMotorEx) shooterB : null;
-
-        if (rpm > 0 && SHOOTER_USE_ENCODER && encoderFeedback && a != null) {
-            // wheel RPM -> motor RPM -> motor ticks/s
-            double motorRpm = rpm / Math.max(0.01, SHOOTER_WHEEL_PER_MOTOR);
-            double ticksPerSec = motorRpm * SHOOTER_MOTOR_CPR / 60.0;
-            a.setVelocity(LimelightAim.SHOOTER_INVERT ? -ticksPerSec : ticksPerSec);
-            if (b != null) {
-                b.setVelocity(LimelightAim.SHOOTER_B_REVERSED
-                        ? (LimelightAim.SHOOTER_INVERT ? ticksPerSec : -ticksPerSec)
-                        : (LimelightAim.SHOOTER_INVERT ? -ticksPerSec : ticksPerSec));
-            }
+            double ff = clamp(rpm / SHOOTER_RPM_AT_FULL_POWER, 0, 1);
+            double cmd = clamp(ff + RPM_P_GAIN * (rpm - measured), 0, 1);
+            applyWheelPower(cmd);
+            lastShooterPower = 10000 + Math.round(rpm / 10.0) * 10;   // for telemetry only
             return;
         }
-        if (rpm > 0 && !encoderFeedback) {
-            // No usable encoder: drive power for the requested speed instead.
-            power = clamp(rpm / SHOOTER_RPM_AT_FULL_POWER, 0, 1);
-            p = LimelightAim.SHOOTER_INVERT ? -power : power;
-        }
+        applyWheelPower(power);
+        lastShooterPower = power;
+    }
+
+    /** Power to both flywheel motors with the invert flags and battery compensation applied. */
+    private void applyWheelPower(double power) {
+        double scaled = power > 0.001 ? scaleForBattery(power) : power;
+        double p = LimelightAim.SHOOTER_INVERT ? -scaled : scaled;
         if (shooterA != null) {
-            if (scaled == 0 && shooterA instanceof DcMotorEx) {
+            if (Math.abs(scaled) < 1e-4 && shooterA instanceof DcMotorEx) {
                 ((DcMotorEx) shooterA).setVelocity(0);   // BRAKE holds the wheel, FLOAT coasts
             } else {
                 shooterA.setPower(p);

@@ -397,34 +397,15 @@ public class AutoShotTest extends OpMode {
         if (shooterB != null) shooterB.setPower(LimelightAim.SHOOTER_B_REVERSED ? -p : p);
     }
 
-    /** Closed loop on the motor encoder: wheel rpm -> motor rpm -> motor ticks/s. */
+    /**
+     * One power law, no boost/velocity handover: ff = rpm / full-power rpm, plus a P term on the
+     * rpm error. The old handover froze the wheel at the switchover speed (see AGENT_NOTES).
+     */
     private void setWheelRpm(double rpm) {
         double measured = wheelRpm();
-        // The velocity loop accelerates gently and does not brake. Drive the wheel to the target
-        // from both sides: full power below, power cut (or a light reverse) above. Inertia is most
-        // of the delay, so only breaking out of the loop shortens it.
-        if (SPINUP_BOOST && measured < rpm - SPINUP_BOOST_RPM) {
-            setWheelPower(1.0);
-            return;
-        }
-        if (SPINDOWN_BRAKE && measured > rpm + SPINDOWN_BRAKE_RPM) {
-            // Proportional brake: 1 % power per 25 rpm over, capped. A fixed step chatters.
-            setWheelPower(clamp(-(measured - rpm) / 2500.0, SPINDOWN_BRAKE_POWER, 0));
-            return;
-        }
-        lastWheelPower = 0;
-        double motorRpm = rpm / Math.max(0.01, CompetitionTeleOp.SHOOTER_WHEEL_PER_MOTOR);
-        double ticks = motorRpm * CompetitionTeleOp.SHOOTER_MOTOR_CPR / 60.0;
-        DcMotorEx a = shooterA instanceof DcMotorEx ? (DcMotorEx) shooterA : null;
-        DcMotorEx b = shooterB instanceof DcMotorEx ? (DcMotorEx) shooterB : null;
-        if (a == null) { setWheelPower(rpm / CompetitionTeleOp.SHOOTER_RPM_AT_FULL_POWER); return; }
-        a.setVelocity(LimelightAim.SHOOTER_INVERT ? -ticks : ticks);
-        if (b != null) {
-            double bt = LimelightAim.SHOOTER_B_REVERSED
-                    ? (LimelightAim.SHOOTER_INVERT ? ticks : -ticks)
-                    : (LimelightAim.SHOOTER_INVERT ? -ticks : ticks);
-            b.setVelocity(bt);
-        }
+        double ff = clamp(rpm / CompetitionTeleOp.SHOOTER_RPM_AT_FULL_POWER, 0, 1);
+        double cmd = clamp(ff + CompetitionTeleOp.RPM_P_GAIN * (rpm - measured), 0, 1);
+        setWheelPower(cmd);
     }
 
     private double wheelRpm() {
