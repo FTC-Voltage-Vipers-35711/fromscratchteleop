@@ -32,6 +32,15 @@ public abstract class AutoPathBase extends OpMode {
     protected abstract double[][] waypoints();
     protected abstract String autoName();
 
+    /** Aim bias for the auto shot, degrees. Positive aims further LEFT (stops with tx = +offset). */
+    protected double autoAimOffsetDeg() { return 0; }
+
+    /** Added to the table rpm for the auto shot. Negative = slower = drops lower on the hive. */
+    protected double autoRpmTrim() { return 0; }
+
+    /** Push every INTERMEDIATE waypoint this far along its incoming leg (0 = untouched). */
+    protected double viaExtendIn() { return 0; }
+
     /** Length of the align segment that carries the heading change. Shorter = pivot faster. */
     protected double alignIn() { return ALIGN_IN; }
 
@@ -111,6 +120,20 @@ public abstract class AutoPathBase extends OpMode {
         Pose[] p = new Pose[w.length];
         for (int i = 0; i < w.length; i++) p[i] = mirror(w[i][0], w[i][1], w[i][2]);
         startPose = p[0];
+
+        // Optional: carry intermediate waypoints further along their incoming leg.
+        double via = viaExtendIn();
+        if (Math.abs(via) > 0.01) {
+            for (int i = 1; i < p.length - 1; i++) {
+                Pose prev = p[i - 1], here = p[i];
+                double vx = here.getX() - prev.getX(), vy = here.getY() - prev.getY();
+                double vl = Math.hypot(vx, vy);
+                if (vl > 1e-6) {
+                    p[i] = new Pose(clampField(here.getX() + vx / vl * via),
+                            clampField(here.getY() + vy / vl * via), here.getHeading());
+                }
+            }
+        }
 
         // Optional: carry the last point further along the last travel direction (parking).
         double extend = finalExtendIn();
@@ -355,11 +378,13 @@ public abstract class AutoPathBase extends OpMode {
             }
 
             case AIM: {
-                if (turret != null && haveTag) turret.setPower(aim.update(tx, true));
+                // tx - offset: a positive offset settles with the tag slightly right of centre,
+                // which points the barrel slightly LEFT of the tag (nudges shots off the right edge).
+                if (turret != null && haveTag) turret.setPower(aim.update(tx - autoAimOffsetDeg(), true));
                 else if (turret != null) turret.setPower(0);
 
                 double wanted = haveTag && range > 0
-                        ? ShooterCalc.rpmForDistance(range)
+                        ? ShooterCalc.rpmForDistance(range) + autoRpmTrim()
                         : Double.NaN;
                 if (!Double.isNaN(wanted)) {
                     wanted = Math.min(wanted, CompetitionTeleOp.SHOOTER_MAX_RPM);
@@ -369,7 +394,8 @@ public abstract class AutoPathBase extends OpMode {
 
                 boolean wheelReady = Double.isNaN(wanted)
                         || Math.abs(wheelRpm() - wanted) <= WHEEL_READY_RPM;
-                boolean turretReady = haveTag && Math.abs(tx) <= TURRET_READY_DEG;
+                boolean turretReady = haveTag
+                        && Math.abs(tx - autoAimOffsetDeg()) <= TURRET_READY_DEG;
                 boolean timedOutAim = phaseTimer.getElapsedTimeSeconds() > AIM_TIMEOUT_S;
 
                 if (wheelReady && turretReady) {
