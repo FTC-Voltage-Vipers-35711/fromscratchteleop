@@ -77,7 +77,7 @@ public class CompetitionTeleOp extends OpMode {   // engine only: RedTeleOp / Bl
     /** Seconds to go from RAMP_START to RAMP_END. */
     public static double RAMP_TIME_S = 6.0;   // 0.10 -> 0.80 in six seconds
     /** Zero the drive if the Driver Station has not sent a gamepad packet this long (ms). */
-    public static boolean STALE_INPUT_STOP = true;
+    public static boolean STALE_INPUT_STOP = false;   // off until timestamp units are proven
     public static double GAMEPAD_STALE_MS = 300;
     /** Turn the soft-start ramp back on if the belts start slipping. Off = direct stick. */
     public static boolean DRIVE_SLEW_ENABLED = true;    // smoothing only: 30/s both ways = 33 ms
@@ -530,8 +530,12 @@ public class CompetitionTeleOp extends OpMode {   // engine only: RedTeleOp / Bl
         // value would keep the robot driving with nobody touching anything, so zero it instead.
         boolean staleInput = false;
         if (STALE_INPUT_STOP && gamepad2.timestamp != 0) {
-            long ageMs = (System.nanoTime() - gamepad2.timestamp) / 1000000L;
-            if (ageMs > GAMEPAD_STALE_MS) {
+            // Gamepad.timestamp is not documented as nano or milli. Only call it stale when BOTH
+            // readings agree it is old, so a unit mismatch cannot blank the drive.
+            long ageAsNanoMs = (System.nanoTime() - gamepad2.timestamp) / 1000000L;
+            long ageAsMilliMs = System.currentTimeMillis() - gamepad2.timestamp;
+            long ageMs = Math.min(ageAsNanoMs, ageAsMilliMs);
+            if (ageAsNanoMs > GAMEPAD_STALE_MS && ageAsMilliMs > GAMEPAD_STALE_MS) {
                 staleInput = true;
                 forwardCmd = 0;
                 strafeCmd = 0;
