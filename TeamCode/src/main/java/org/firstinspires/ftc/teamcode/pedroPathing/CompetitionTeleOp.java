@@ -365,6 +365,29 @@ public class CompetitionTeleOp extends OpMode {   // engine only: RedTeleOp / Bl
             tone = null;            // no audio device on a Control Hub; the pad rumble is the signal
         }
 
+        // Hardware report: one line that says what is actually missing, instead of guessing later.
+        boolean poseOk = true;
+        try {
+            if (follower == null || follower.getPose() == null) poseOk = false;
+        } catch (Exception e) {
+            poseOk = false;
+        }
+        if (!poseOk) {
+            // No odometry (Pinpoint I2C dead => LynxI2cDeviceSynch cbRead=0). Odometry-based aim
+            // would steer on a garbage pose, so fall back to pure camera aim for this run.
+            USE_FIELD_AIM = false;
+            FF_ENABLED = false;
+        }
+        android.util.Log.i("HW_REPORT", String.format(
+                "limelight=%s turret=%s shooter=%s/%s intake=%s pose=%s fieldAim=%s",
+                limelight == null ? "MISSING" : "ok",
+                turret == null ? "MISSING" : "ok",
+                shooterA == null ? "MISSING" : shooterA.getDeviceName(),
+                shooterB == null ? "MISSING" : shooterB.getDeviceName(),
+                intake == null ? "MISSING" : intake.getDeviceName(),
+                poseOk ? "ok" : "NO ODOMETRY (check Pinpoint I2C)",
+                USE_FIELD_AIM ? "on" : "off"));
+
         // Turret flags are static, so a test OpMode can leave them flipped. Reset every run.
         Turret.SERVO_IS_CONTINUOUS = true;
         Turret.MIRROR_B = false;
