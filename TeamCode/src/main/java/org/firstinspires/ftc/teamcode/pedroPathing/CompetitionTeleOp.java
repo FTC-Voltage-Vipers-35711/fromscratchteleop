@@ -178,9 +178,13 @@ public class CompetitionTeleOp extends OpMode {   // engine only: RedTeleOp / Bl
     /** Keep the turret still inside this error band while the shot button is held (vibration noise). */
     public static double SHOT_HOLD_DEG = 6.0;
     /** The wheel must hold the band this long before it counts as ready (ms). */
-    public static double READY_HOLD_MS = 250;
-    /** "READY" band for the wheel, rpm. Also the band the FEEDER is gated on. */
-    public static double SHOT_READY_RPM = 120;
+    public static double READY_HOLD_MS = 120;
+    /**
+     * "READY" band for the wheel, rpm. Also the band the FEEDER is gated on.
+     * 120 was tighter than the loop holds in practice (wheel sat 135 rpm low and the feeder never
+     * opened), so 200 as the driver asked.
+     */
+    public static double SHOT_READY_RPM = 200;
     /**
      * Never feed unless the wheel is inside SHOT_READY_RPM of the table rpm. Feeding early is a
      * guaranteed miss: the disc leaves at whatever speed the wheel happens to be at.
@@ -786,7 +790,10 @@ public class CompetitionTeleOp extends OpMode {   // engine only: RedTeleOp / Bl
                 fieldAim.deltaDeg(), START_X, START_Y));
         telemetry.addData("odom ff", String.format("%.3f  (yaw %.0f deg/s)", ffPower, yawRateDeg));
         telemetry.addData("intake power", "%.2f / limit %.0f%%%s", intakePower, INTAKE_POWER * 100,
-                (intakeForward && !intakeReverse && !feedReady) ? "   BLOCKED: shot in progress, wheel off speed" : "");
+                (intakeForward && !intakeReverse && !feedReady)
+                        ? String.format("   BLOCKED: wheel %.0f vs %.0f (needs +-%.0f, held %.0f ms)",
+                            actualShooterRpm(), lastShooterTargetRpm, SHOT_READY_RPM, READY_HOLD_MS)
+                        : "");
         telemetry.addData("intake current A", String.format("%.1f / %.1f limit%s", intakeCurrentA,
                 INTAKE_CURRENT_LIMIT_A, intakeTripped ? "  TRIPPED - release to reset" : ""));
         telemetry.addData("drivetrain", follower == null ? "MISSING" : "ok");
@@ -1237,7 +1244,7 @@ public class CompetitionTeleOp extends OpMode {   // engine only: RedTeleOp / Bl
     /** Power added per rpm of error, on top of the feed-forward. */
     public static double RPM_P_GAIN = 0.0008;
     /** Power per rpm-second of accumulated error. Removes the standing error P alone cannot. */
-    public static double RPM_I_GAIN = 0.0006;
+    public static double RPM_I_GAIN = 0.0012;   // was 0.0006: too slow to close a 135 rpm error
     /** Integrator clamp, rpm-seconds. Big enough to cover a 15 % pack error, small enough to unwind. */
     public static double RPM_INTEGRAL_MAX = 1500;
     /** Kept for compatibility with older OpModes; the new law has no boost/brake phases. */
