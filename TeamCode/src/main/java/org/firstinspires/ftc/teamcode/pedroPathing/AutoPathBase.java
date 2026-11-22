@@ -120,6 +120,9 @@ public abstract class AutoPathBase extends OpMode {
      */
     protected boolean mirrorY() { return false; }
 
+    /** False when the subclass supplies its own blue-side waypoints and needs no mirroring. */
+    protected boolean mirrorPaths() { return true; }
+
     private Pose mirror(double x, double y, double headingDeg) {
         if (isBlue()) {
             if (rotate180()) {
@@ -148,7 +151,11 @@ public abstract class AutoPathBase extends OpMode {
     private void buildPaths() {
         double[][] w = waypoints();
         Pose[] p = new Pose[w.length];
-        for (int i = 0; i < w.length; i++) p[i] = mirror(w[i][0], w[i][1], w[i][2]);
+        boolean mirroring = isBlue() && mirrorPaths();
+        for (int i = 0; i < w.length; i++) {
+            p[i] = mirroring ? mirror(w[i][0], w[i][1], w[i][2])
+                    : new Pose(w[i][0], w[i][1], Math.toRadians(w[i][2]));
+        }
         startPose = p[0];
 
         // Optional: carry intermediate waypoints further along their incoming leg.
