@@ -197,9 +197,9 @@ public class CompetitionTeleOp extends OpMode {   // engine only: RedTeleOp / Bl
      * Idle spin. OFF: the wheel runs only while the right trigger is held, per the driver's call.
      * Pad1 BACK flips it at runtime if you ever want the old hands-off behaviour back.
      */
-    public static boolean AUTO_SHOOT = false;
+    public static boolean AUTO_SHOOT = true;
     /** "Locked" for the idle spin: tx inside this band, degrees. */
-    public static double AUTO_SHOOT_LOCK_DEG = 8.0;
+    public static double AUTO_SHOOT_LOCK_DEG = 12.0;   // start idling early: spin-up is the bottleneck
     /** Two tags in frame make the range jump; latch it when the shot starts so speed cannot change. */
 
     // ---- Live shot trim: dpad DOWN = too short (more power), dpad UP = too high (less) ----
@@ -828,8 +828,8 @@ public class CompetitionTeleOp extends OpMode {   // engine only: RedTeleOp / Bl
             if (shotHeld != lastShotHeld) {
                 lastShotHeld = shotHeld;
                 android.util.Log.i("SHOT_EVENT", shotHeld
-                        ? String.format("SHOT START want=%.0f now=%.0f lock=%s tx=%.1f range=%.1f",
-                            wantedRpm, actualShooterRpm(), turretLocked(), tx, range)
+                        ? String.format("SHOT START want=%.0f now=%.0f lock=%s tx=%.1f range=%.1f auto=%s",
+                            wantedRpm, actualShooterRpm(), turretLocked(), tx, range, AUTO_SHOOT)
                         : String.format("SHOT END   want=%.0f now=%.0f", wantedRpm, actualShooterRpm()));
             }
             boolean feedOn = intakePower > 0.01;
