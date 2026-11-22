@@ -76,6 +76,9 @@ public class CompetitionTeleOp extends OpMode {   // engine only: RedTeleOp / Bl
     public static double RAMP_END = 0.80;
     /** Seconds to go from RAMP_START to RAMP_END. */
     public static double RAMP_TIME_S = 6.0;   // 0.10 -> 0.80 in six seconds
+    /** Zero the drive if the Driver Station has not sent a gamepad packet this long (ms). */
+    public static boolean STALE_INPUT_STOP = true;
+    public static double GAMEPAD_STALE_MS = 300;
     /** Turn the soft-start ramp back on if the belts start slipping. Off = direct stick. */
     public static boolean DRIVE_SLEW_ENABLED = true;    // smoothing only: 30/s both ways = 33 ms
     /** Power per second when the stick moves AWAY from zero: 4.0 reaches full in 0.25 s. */
@@ -317,7 +320,7 @@ public class CompetitionTeleOp extends OpMode {   // engine only: RedTeleOp / Bl
     // Mechanism state (only write when it changes)
     private double lastTurretPower = Double.NaN, lastShooterPower = Double.NaN, lastIntakePower = Double.NaN;
     private boolean shotLatched;
-    private boolean wheelBeeped, turretBeeped, feedBlockLogged, lastShotHeld, lastFeedOn, lastLocked;
+    private boolean wheelBeeped, turretBeeped, feedBlockLogged, lastShotHeld, lastFeedOn, lastLocked, staleLogged;
     private android.media.ToneGenerator tone;
     private double shotLatchPower, shotLatchRpm, shotLatchTrim = Double.NaN;
 
@@ -523,6 +526,26 @@ public class CompetitionTeleOp extends OpMode {   // engine only: RedTeleOp / Bl
 
         // No limiter, no ramp: the stick is the command. DRIVE_SLEW_ENABLED brings the soft start
         // back if the belts start slipping again.
+        // Stale link safety: Robocol can drop packets (seen in logcat). Holding the last stick
+        // value would keep the robot driving with nobody touching anything, so zero it instead.
+        boolean staleInput = false;
+        if (STALE_INPUT_STOP && gamepad2.timestamp != 0) {
+            long ageMs = (System.nanoTime() - gamepad2.timestamp) / 1000000L;
+            if (ageMs > GAMEPAD_STALE_MS) {
+                staleInput = true;
+                forwardCmd = 0;
+                strafeCmd = 0;
+                turnCmd = 0;
+                if (!staleLogged) {
+                    staleLogged = true;
+                    android.util.Log.w("DRIVE_EVENT", "STALE GAMEPAD " + ageMs + " ms - drive zeroed");
+                }
+            } else if (staleLogged && ageMs < 100) {
+                staleLogged = false;
+                android.util.Log.i("DRIVE_EVENT", "gamepad packets back (" + ageMs + " ms)");
+            }
+        }
+
         double cap = Math.min(1.0, MAX_DRIVE_POWER);
         if (DRIVE_SLEW_ENABLED) {
             slewForward = slewDir(slewForward, clamp(forwardCmd, -cap, cap), dt);

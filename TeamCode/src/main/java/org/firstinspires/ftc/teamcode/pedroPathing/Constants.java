@@ -46,6 +46,8 @@ public class Constants {
             .leftRearMotorDirection(DcMotorSimple.Direction.FORWARD)    // front_right_motor
             .rightFrontMotorDirection(DcMotorSimple.Direction.FORWARD)  // back_left_motor
             .rightRearMotorDirection(DcMotorSimple.Direction.FORWARD)   // back_right_motor
+            // BRAKE on release: FLOAT lets a 14 lb mecanum coast, which drivers read as "it keeps going".
+            .useBrakeModeInTeleOp(true)
             .xVelocity(77)    // Forward Velocity Tuner (in/s), 11-14 after motor-corner fix + ramp (was 62)
             .yVelocity(47);   // Lateral Velocity Tuner (in/s); strafes ~76% of forward speed, drifts ~13 deg
 
