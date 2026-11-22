@@ -3,8 +3,8 @@ package org.firstinspires.ftc.teamcode.pedroPathing;
 import com.qualcomm.robotcore.eventloop.opmode.Autonomous;
 
 /**
- * BLUE, garden spawn. Own waypoints, no mirroring: the robot starts bottom-left and works toward
- * the top-right, which is the direction the drive team actually drives it on this field.
+ * BLUE, garden spawn. Same waypoints as Red Garden (start bottom-left, travel LEFT); only the
+ * hive it shoots at is blue. No mirroring.
  */
 @Autonomous(name = "Blue Auto (Garden)", group = "Autonomous")
 public class BlueAutoGarden extends AutoPathBase {
@@ -19,10 +19,13 @@ public class BlueAutoGarden extends AutoPathBase {
     @Override protected String autoName() { return "Blue Garden"; }
 
     @Override protected double[][] waypoints() {
+        // Same geometry as Red Garden: start bottom-left facing +Y, travel LEFT (-x). Only the
+        // hive differs (blue tags / blue DIST_K). Confirmed on the field 2026-11-21: the robot
+        // goes left, not right.
         return new double[][]{
                 {56, 8, 90},          // bottom-left, facing +Y
-                {122, 47.01, 180},    // across to the right
-                {135, 96.52, 285},    // top-right
+                {22, 47.01, 180},     // up and to the left
+                {9.03, 96.52, 285},   // top-left
         };
     }
 }
