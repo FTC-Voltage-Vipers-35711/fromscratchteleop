@@ -41,6 +41,13 @@ public abstract class AutoPathBase extends OpMode {
      */
     protected double finalExtendIn() { return 0; }
 
+    /**
+     * Wait this long (seconds) at the start for this alliance's hive tag. 0 = do not wait.
+     * If the tag shows up inside the window the robot aims, shoots and then drives; if it never
+     * shows up it just drives the path. Used by the loading-zone autos.
+     */
+    protected double waitForTagS() { return 0; }
+
     public static double FIELD_WIDTH_IN = 144;
     public static double ALIGN_IN = 1.5;
     public static double LEG_TIMEOUT_S = 9.0;
@@ -60,7 +67,7 @@ public abstract class AutoPathBase extends OpMode {
     public static double TURRET_READY_DEG = 2.5;
     public static double FEED_POWER = 1.0;
 
-    private enum Phase { AIM, FIRE, DRIVE }
+    private enum Phase { WAIT_TAG, AIM, FIRE, DRIVE }
 
     private Follower follower;
     private Timer legTimer, autoTimer, phaseTimer;
@@ -301,7 +308,13 @@ public abstract class AutoPathBase extends OpMode {
         autoTimer.resetTimer();
         phaseTimer.resetTimer();
         timedOut = false;
-        if (shootsFirst()) {
+        if (waitForTagS() > 0) {
+            phase = Phase.WAIT_TAG;
+            phaseTimer.resetTimer();
+            aim.reset();
+            aim.zeroAngle();          // turret parked backwards
+            state = "WAITING for hive tag";
+        } else if (shootsFirst()) {
             phase = Phase.AIM;
             state = "AIMING";
         } else {
@@ -315,6 +328,26 @@ public abstract class AutoPathBase extends OpMode {
         readHive();
 
         switch (phase) {
+            case WAIT_TAG: {
+                if (turret != null) turret.setPower(0);
+                setWheelPower(0);
+                if (intake != null) intake.setPower(0);
+
+                if (haveTag) {
+                    phase = Phase.AIM;
+                    phaseTimer.resetTimer();
+                    state = "TAG SEEN - aiming";
+                    android.util.Log.i("AUTO_SHOT", "hive tag seen at " + autoTimer.getElapsedTimeSeconds() + " s");
+                } else if (phaseTimer.getElapsedTimeSeconds() >= waitForTagS()) {
+                    android.util.Log.i("AUTO_SHOT", "no hive tag in " + waitForTagS() + " s - driving only");
+                    startDriving();
+                } else {
+                    state = String.format("WAITING for tag (%.1f / %.0f s)",
+                            phaseTimer.getElapsedTimeSeconds(), waitForTagS());
+                }
+                break;
+            }
+
             case AIM: {
                 if (turret != null && haveTag) turret.setPower(aim.update(tx, true));
                 else if (turret != null) turret.setPower(0);
@@ -333,10 +366,18 @@ public abstract class AutoPathBase extends OpMode {
                 boolean turretReady = haveTag && Math.abs(tx) <= TURRET_READY_DEG;
                 boolean timedOutAim = phaseTimer.getElapsedTimeSeconds() > AIM_TIMEOUT_S;
 
-                if ((wheelReady && turretReady) || timedOutAim) {
+                if (wheelReady && turretReady) {
                     phase = Phase.FIRE;
                     phaseTimer.resetTimer();
-                    state = "FIRING" + (timedOutAim && !(wheelReady && turretReady) ? " (aim timeout)" : "");
+                    state = "FIRING";
+                } else if (timedOutAim) {
+                    if (haveTag) {
+                        phase = Phase.FIRE;           // saw the hive but never settled: still fire
+                        phaseTimer.resetTimer();
+                        state = "FIRING (aim timeout)";
+                    } else {
+                        startDriving();               // never saw a tag: do not feed blind
+                    }
                 }
                 break;
             }

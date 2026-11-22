@@ -5,6 +5,8 @@ import com.qualcomm.robotcore.eventloop.opmode.Autonomous;
 /** RED, loading-zone spawn. */
 @Autonomous(name = "Red Auto (Loading Zone)", group = "Autonomous")
 public class RedAutoLoadingZone extends AutoPathBase {
+    @Override protected boolean shootsFirst() { return true; }
+    @Override protected double waitForTagS() { return 15.0; }   // wait for the hive tag, then decide
     @Override protected boolean isBlue() { return false; }
     @Override protected String autoName() { return "Red Loading Zone"; }
     @Override protected double[][] waypoints() {
