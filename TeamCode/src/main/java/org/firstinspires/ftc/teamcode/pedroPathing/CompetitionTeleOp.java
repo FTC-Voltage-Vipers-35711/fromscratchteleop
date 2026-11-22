@@ -66,16 +66,18 @@ public class CompetitionTeleOp extends OpMode {   // engine only: RedTeleOp / Bl
     public static double RAMP_SECONDS = 2.0;
 
     /** Hard ceiling on drivetrain power, on top of the paddle level. Belts slip near 100%. */
-    public static double MAX_DRIVE_POWER = 0.80;   // top speed the ramp is allowed to reach
+    public static double MAX_DRIVE_POWER = 1.00;   // full power, no cap
 
     // ---- Exponential throttle ramp: hold the stick and power climbs 0.1 -> 0.8 over 6 s ----
-    public static boolean EXP_RAMP_ENABLED = true;    // throttle builds 0.10 -> 0.80 over RAMP_TIME_S
+    public static boolean EXP_RAMP_ENABLED = false;   // raw stick: no throttle build-up
     /** Where the ramp starts, as a fraction of the driver's stick. */
     public static double RAMP_START = 0.05;   // starts very soft, still reaches 0.80 at RAMP_TIME_S
     /** Where the ramp tops out. */
     public static double RAMP_END = 0.80;
     /** Seconds to go from RAMP_START to RAMP_END. */
     public static double RAMP_TIME_S = 6.0;   // 0.10 -> 0.80 in six seconds
+    /** Turn the soft-start ramp back on if the belts start slipping. Off = direct stick. */
+    public static boolean DRIVE_SLEW_ENABLED = false;
     /** Power per second when the stick moves AWAY from zero: 4.0 reaches full in 0.25 s. */
     public static double DRIVE_RAMP_UP_PER_SEC = 4.0;
     /** Power per second when the stick returns or reverses: 18.0 stops in ~60 ms. */
@@ -519,12 +521,18 @@ public class CompetitionTeleOp extends OpMode {   // engine only: RedTeleOp / Bl
             lockActive = false;
         }
 
-        // Directional slew: a short soft start (belts) but a near-instant stop, so releasing the
-        // stick stops the robot instead of coasting for two seconds.
+        // No limiter, no ramp: the stick is the command. DRIVE_SLEW_ENABLED brings the soft start
+        // back if the belts start slipping again.
         double cap = Math.min(1.0, MAX_DRIVE_POWER);
-        slewForward = slewDir(slewForward, clamp(forwardCmd, -cap, cap), dt);
-        slewStrafe = slewDir(slewStrafe, clamp(strafeCmd, -cap, cap), dt);
-        slewTurn = slewDir(slewTurn, clamp(turnCmd, -cap, cap), dt);
+        if (DRIVE_SLEW_ENABLED) {
+            slewForward = slewDir(slewForward, clamp(forwardCmd, -cap, cap), dt);
+            slewStrafe = slewDir(slewStrafe, clamp(strafeCmd, -cap, cap), dt);
+            slewTurn = slewDir(slewTurn, clamp(turnCmd, -cap, cap), dt);
+        } else {
+            slewForward = clamp(forwardCmd, -cap, cap);
+            slewStrafe = clamp(strafeCmd, -cap, cap);
+            slewTurn = clamp(turnCmd, -cap, cap);
+        }
 
         if (follower != null) follower.setTeleOpDrive(slewForward, slewStrafe, slewTurn, true);
 
