@@ -416,7 +416,9 @@ public class CompetitionTeleOp extends OpMode {   // engine only: RedTeleOp / Bl
         if (follower != null) follower.update();
 
         // Shot in progress: the wheel is being driven by the right bumper.
-        boolean shotHeld = gamepad1.right_trigger > TRIGGER_DEADBAND;   // trigger = shoot
+        // Shooting is allowed from either pad: operator owns it, driver can also fire.
+        boolean shotHeld = gamepad1.right_trigger > TRIGGER_DEADBAND
+                || gamepad2.right_trigger > TRIGGER_DEADBAND;
 
         boolean mechInput = gamepad1.right_trigger > TRIGGER_DEADBAND
                 || gamepad1.left_trigger > TRIGGER_DEADBAND
@@ -648,14 +650,14 @@ public class CompetitionTeleOp extends OpMode {   // engine only: RedTeleOp / Bl
         if (!Double.isNaN(wantedRpm)) wantedRpm = clamp(wantedRpm, 0, SHOOTER_MAX_RPM);
         boolean powerMode = SHOOT_MODE == ShootMode.RANGE_POWER;
 
-        double trigger = gamepad1.right_trigger;
+        double trigger = Math.max(gamepad1.right_trigger, gamepad2.right_trigger);
         double shooterPower = 0;
         double targetRpm = 0;
         boolean rangeReady = range > 0 && (powerMode ? !Double.isNaN(tablePower) : !Double.isNaN(wantedRpm));
 
         boolean spinForward = false;
         if (mechAllowed) {
-            if (gamepad1.right_bumper) {
+            if (gamepad1.right_bumper || gamepad2.right_bumper) {
                 // Right BUMPER reverses the flywheel (clear a jam).
                 shooterPower = SHOOTER_REVERSE_POWER;
             } else if (trigger > TRIGGER_DEADBAND) {
