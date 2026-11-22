@@ -32,6 +32,9 @@ public abstract class AutoPathBase extends OpMode {
     protected abstract double[][] waypoints();
     protected abstract String autoName();
 
+    /** Length of the align segment that carries the heading change. Shorter = pivot faster. */
+    protected double alignIn() { return ALIGN_IN; }
+
     /** Override true for the garden autos: shoot first, then drive. */
     protected boolean shootsFirst() { return false; }
 
@@ -111,14 +114,15 @@ public abstract class AutoPathBase extends OpMode {
 
         // Optional: carry the last point further along the last travel direction (parking).
         double extend = finalExtendIn();
-        if (extend > 0 && p.length >= 2) {
+        if (Math.abs(extend) > 0.01 && p.length >= 2) {
             Pose a = p[p.length - 2], b = p[p.length - 1];
             double dx = b.getX() - a.getX(), dy = b.getY() - a.getY();
             double len = Math.hypot(dx, dy);
             if (len > 1e-6) {
+                double e2 = Math.max(-len * 0.8, Math.min(len * 0.8, extend));   // never invert the leg
                 Pose e = new Pose(
-                        clampField(b.getX() + dx / len * extend),
-                        clampField(b.getY() + dy / len * extend),
+                        clampField(b.getX() + dx / len * e2),
+                        clampField(b.getY() + dy / len * e2),
                         b.getHeading());
                 android.util.Log.i("AUTO_PATH", String.format(
                         "final point extended %.1f in: (%.1f, %.1f) -> (%.1f, %.1f)",
@@ -138,7 +142,7 @@ public abstract class AutoPathBase extends OpMode {
                     < Math.abs(wrap(travel - prevHeading));
             double heading = reverse ? travel + Math.PI : travel;
 
-            double alignIn = Math.min(ALIGN_IN, len * 0.4);
+            double alignIn = Math.min(alignIn(), len * 0.4);
             Pose align = new Pose(from.getX() + dx / len * alignIn,
                     from.getY() + dy / len * alignIn, heading);
 
@@ -252,7 +256,9 @@ public abstract class AutoPathBase extends OpMode {
 
     private void followNextLeg() {
         if (legIndex >= legs.length) { state = "DONE"; return; }
-        Ramp.reset();
+        // Ramp once, on the first leg only. Re-ramping dropped power to 0.05 for the second leg,
+        // which is why the turn into parking crawled.
+        if (legIndex == 0) Ramp.reset();
         follower.followPath(legs[legIndex], true);
         state = "LEG " + (legIndex + 1) + "/" + legs.length;
         legTimer.resetTimer();
