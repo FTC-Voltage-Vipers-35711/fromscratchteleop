@@ -202,6 +202,11 @@ public final class TurretAim {
         return guard(out);
     }
 
+    /** Public hook so a caller that drives the servo directly still updates the angle + guard. */
+    public double applyGuard(double power) {
+        return guard(power);
+    }
+
     /** Applies the travel guard to a command and updates the dead-reckoned angle. */
     private double guard(double power) {
         long now = System.nanoTime();

@@ -24,8 +24,8 @@ import java.util.List;
  * and its sticks must be centred while it connects or the neutral calibration is wrong.
  *
  * Operator (gamepad 1) — turret, shooter, intake. No driving.
- *   right bumper (hold) ... shoot: flywheel at the table rpm for the measured range
- *   right trigger ......... flywheel reverse (clear a jam)
+ *   right trigger (hold) .. shoot: flywheel at the table rpm for the measured range
+ *   right bumper .......... flywheel reverse (clear a jam)
  *   left trigger .......... intake                  left bumper ......... intake reverse
  *   dpad down / up ........ shot trim: down = too short = more rpm, up = too long
  *   dpad left / right ..... turret manual jog (auto aim otherwise)
@@ -82,9 +82,9 @@ public class CompetitionTeleOp extends OpMode {   // engine only: RedTeleOp / Bl
     /** Turn the soft-start ramp back on if the belts start slipping. Off = direct stick. */
     public static boolean DRIVE_SLEW_ENABLED = true;    // smoothing only: 30/s both ways = 33 ms
     /** Power per second when the stick moves AWAY from zero: 4.0 reaches full in 0.25 s. */
-    public static double DRIVE_RAMP_UP_PER_SEC = 30.0;
+    public static double DRIVE_RAMP_UP_PER_SEC = 3.0;    // 0.45 cap reached in ~150 ms
     /** Power per second when the stick returns or reverses: 18.0 stops in ~60 ms. */
-    public static double DRIVE_RAMP_DOWN_PER_SEC = 30.0;
+    public static double DRIVE_RAMP_DOWN_PER_SEC = 6.0;    // release in ~75 ms, no coast
     /** Sticks idle this long resets the ramp. */
     public static double RAMP_RESET_MS = 300;
     public static double HEADING_KP = 0.8;
@@ -348,7 +348,8 @@ public class CompetitionTeleOp extends OpMode {   // engine only: RedTeleOp / Bl
     public void init() {
         HIVE_TAGS = ALLIANCE == Alliance.RED ? RED_HIVE_TAGS : BLUE_HIVE_TAGS;
         // The two hives have different geometry in front of the lens, so each has its own K.
-        ShooterCalc.DIST_K = ALLIANCE == Alliance.RED ? ShooterCalc.DIST_K_RED : 3.57;
+        if (ALLIANCE == Alliance.RED) ShooterCalc.DIST_K = ShooterCalc.DIST_K_RED;
+        // blue keeps ShooterCalc.DIST_K as-is, so a Panels calibration is not overwritten
         fieldAim.reset();
         try {
             limelight = hardwareMap.get(Limelight3A.class, LIMELIGHT_NAME);
@@ -364,29 +365,6 @@ public class CompetitionTeleOp extends OpMode {   // engine only: RedTeleOp / Bl
         } catch (Exception e) {
             tone = null;            // no audio device on a Control Hub; the pad rumble is the signal
         }
-
-        // Hardware report: one line that says what is actually missing, instead of guessing later.
-        boolean poseOk = true;
-        try {
-            if (follower == null || follower.getPose() == null) poseOk = false;
-        } catch (Exception e) {
-            poseOk = false;
-        }
-        if (!poseOk) {
-            // No odometry (Pinpoint I2C dead => LynxI2cDeviceSynch cbRead=0). Odometry-based aim
-            // would steer on a garbage pose, so fall back to pure camera aim for this run.
-            USE_FIELD_AIM = false;
-            FF_ENABLED = false;
-        }
-        android.util.Log.i("HW_REPORT", String.format(
-                "limelight=%s turret=%s shooter=%s/%s intake=%s pose=%s fieldAim=%s",
-                limelight == null ? "MISSING" : "ok",
-                turret == null ? "MISSING" : "ok",
-                shooterA == null ? "MISSING" : shooterA.getDeviceName(),
-                shooterB == null ? "MISSING" : shooterB.getDeviceName(),
-                intake == null ? "MISSING" : intake.getDeviceName(),
-                poseOk ? "ok" : "NO ODOMETRY (check Pinpoint I2C)",
-                USE_FIELD_AIM ? "on" : "off"));
 
         // Turret flags are static, so a test OpMode can leave them flipped. Reset every run.
         Turret.SERVO_IS_CONTINUOUS = true;
@@ -415,6 +393,30 @@ public class CompetitionTeleOp extends OpMode {   // engine only: RedTeleOp / Bl
         } catch (Exception e) {
             follower = null;
         }
+
+        // Hardware report: one line that says what is actually missing, instead of guessing later.
+        boolean poseOk = true;
+        try {
+            if (follower == null || follower.getPose() == null) poseOk = false;
+        } catch (Exception e) {
+            poseOk = false;
+        }
+        if (!poseOk) {
+            // No odometry (Pinpoint I2C dead => LynxI2cDeviceSynch cbRead=0). Odometry-based aim
+            // would steer on a garbage pose, so fall back to pure camera aim for this run.
+            USE_FIELD_AIM = false;
+            FF_ENABLED = false;
+        }
+        android.util.Log.i("HW_REPORT", String.format(
+                "limelight=%s turret=%s shooter=%s/%s intake=%s pose=%s fieldAim=%s",
+                limelight == null ? "MISSING" : "ok",
+                turret == null ? "MISSING" : "ok",
+                shooterA == null ? "MISSING" : shooterA.getDeviceName(),
+                shooterB == null ? "MISSING" : shooterB.getDeviceName(),
+                intake == null ? "MISSING" : intake.getDeviceName(),
+                poseOk ? "ok" : "NO ODOMETRY (check Pinpoint I2C)",
+                USE_FIELD_AIM ? "on" : "off"));
+
 
         telemetry.addData("limelight", limelight != null ? "ok" : "missing");
         telemetry.addData("turret", turret == null ? "missing" : turret.describe());
@@ -510,6 +512,7 @@ public class CompetitionTeleOp extends OpMode {   // engine only: RedTeleOp / Bl
         double headingError = 0;
         if (turning || !driveAllowed) {
             targetHeading = heading;
+            headingIntegral = 0;      // stick/paused: do not carry wound-up integral into the release
             turnCmd = turnStick;
         } else {
             headingError = wrapPi(targetHeading - heading);
@@ -557,10 +560,11 @@ public class CompetitionTeleOp extends OpMode {   // engine only: RedTeleOp / Bl
         if (STALE_INPUT_STOP && gamepad2.timestamp != 0) {
             // Gamepad.timestamp is not documented as nano or milli. Only call it stale when BOTH
             // readings agree it is old, so a unit mismatch cannot blank the drive.
-            long ageAsNanoMs = (System.nanoTime() - gamepad2.timestamp) / 1000000L;
-            long ageAsMilliMs = System.currentTimeMillis() - gamepad2.timestamp;
-            long ageMs = Math.min(ageAsNanoMs, ageAsMilliMs);
-            if (ageAsNanoMs > GAMEPAD_STALE_MS && ageAsMilliMs > GAMEPAD_STALE_MS) {
+            long asNano = (System.nanoTime() - gamepad2.timestamp) / 1000000L;
+            long asMilli = System.currentTimeMillis() - gamepad2.timestamp;
+            long ageMs = (asNano >= 0 && asNano < 60000) ? asNano
+                    : (asMilli >= 0 && asMilli < 60000) ? asMilli : -1;
+            if (ageMs > GAMEPAD_STALE_MS) {
                 staleInput = true;
                 forwardCmd = 0;
                 strafeCmd = 0;
@@ -592,7 +596,7 @@ public class CompetitionTeleOp extends OpMode {   // engine only: RedTeleOp / Bl
         updateTag();
 
         // On target = inside the wider hold band, so flywheel vibration cannot restart the hunt.
-        boolean onTarget = Math.abs(tx - AIM_OFFSET_DEG) <= SHOT_HOLD_DEG;
+        boolean onTarget = haveTag && freshTag() && Math.abs(tx - AIM_OFFSET_DEG) <= SHOT_HOLD_DEG;
 
         readBattery();
         updateFeedForward();
@@ -649,7 +653,8 @@ public class CompetitionTeleOp extends OpMode {   // engine only: RedTeleOp / Bl
                 // Odometry points the turret; the camera only trims when it can see the goal.
                 double p = fieldAim.update(follower != null ? follower.getPose() : new com.pedropathing.geometry.Pose(),
                         tx - AIM_OFFSET_DEG, aimRange, haveTag && freshTag(), tagId);
-                turretPower = fieldAim.isAnchored() && fieldAim.hasTag(tagId)
+                // tagId is negative when averaging tags, so hasTag() cannot match: gate on anchor.
+                turretPower = fieldAim.isAnchored() && !aim.atLimit()
                         ? p
                         : aim.update(tx - AIM_OFFSET_DEG, freshAim);
             } else if (freshAim) {
@@ -660,6 +665,9 @@ public class CompetitionTeleOp extends OpMode {   // engine only: RedTeleOp / Bl
             if (freshAim && FF_ENABLED && calPhase == 0 && !(shotHeld && onTarget)) {
                 turretPower = clamp(turretPower + ffPower, -1, 1);
             }
+            // Everything above must pass the +/-90 travel guard, or the dead-reckoned angle never
+            // integrates (field aim drives the servo directly) and the limit never fires.
+            if (calPhase == 0) turretPower = aim.applyGuard(turretPower);
         }
         setTurretPower(turretPower);
 
@@ -696,7 +704,9 @@ public class CompetitionTeleOp extends OpMode {   // engine only: RedTeleOp / Bl
                 // While idle-spinning (!shotHeld) it must follow the range, so nothing is stale.
                 // Otherwise a second hive tag entering the frame changes the range, the table
                 // power, and the flywheel speed in the middle of a shot.
-                boolean stale = !shotLatched || shotLatchTrim != shotPowerTrim || !shotHeld;
+                boolean stale = !shotLatched || shotLatchTrim != shotPowerTrim || !shotHeld
+                        // pressed before a range existed: latched the fallback, must retry
+                        || (shotLatchRpm <= 0 && !powerMode && rangeReady);
                 if (stale) {
                     shotLatchPower = 0;
                     shotLatchRpm = 0;
@@ -821,7 +831,6 @@ public class CompetitionTeleOp extends OpMode {   // engine only: RedTeleOp / Bl
                         ? SHOOTER_NOMINAL_VOLTAGE / batteryVoltage : 1.0, SHOOTER_NOMINAL_VOLTAGE));
         telemetry.addData("shooter motors", shooterNames());
         telemetry.addData("DIST_K", ShooterCalc.DIST_K);
-        telemetry.addData("dist K", ShooterCalc.DIST_K);
         telemetry.addData("shooter power", shooterPower);
         telemetry.addData("shot hold", shotHeld && onTarget ? "HOLDING STILL (on target)" : (shotHeld ? "aiming, off target" : "-"));
         telemetry.addData("turret power", turretPower);
@@ -1291,21 +1300,35 @@ public class CompetitionTeleOp extends OpMode {   // engine only: RedTeleOp / Bl
      * error produces less than feed-forward, so the wheel coasts off), and nothing switches modes.
      */
     private void setShooterSpeed(double power, double rpm) {
+        if (rpm > 0 && !encoderFeedback) {
+            // No encoder: power for the requested speed, clamped. Without this the P law sees
+            // measured=0 forever and slams full power.
+            closedLoopRpm = false;
+            applyWheelPower(clamp(rpm / SHOOTER_RPM_AT_FULL_POWER, 0, 1));
+            return;
+        }
         if (rpm > 0) {
             double measured = Math.abs(actualShooterRpm());
             double ff = clamp(rpm / SHOOTER_RPM_AT_FULL_POWER, 0, 1);
             double cmd = clamp(ff + RPM_P_GAIN * (rpm - measured), 0, 1);
+            closedLoopRpm = true;
             applyWheelPower(cmd);
             lastShooterPower = 10000 + Math.round(rpm / 10.0) * 10;   // for telemetry only
             return;
         }
+        closedLoopRpm = false;
         applyWheelPower(power);
         lastShooterPower = power;
     }
 
     /** Power to both flywheel motors with the invert flags and battery compensation applied. */
+    /** Set while commanding an rpm target, so applyWheelPower skips the voltage scale. */
+    private boolean closedLoopRpm;
+
     private void applyWheelPower(double power) {
-        double scaled = power > 0.001 ? scaleForBattery(power) : power;
+        // Only open-loop power is voltage-scaled. With rpm control the loop already corrects for
+        // battery, and scaling it too was doubling the factor (why RPM_P_GAIN kept needing halving).
+        double scaled = power > 0.001 ? (closedLoopRpm ? power : scaleForBattery(power)) : power;
         double p = LimelightAim.SHOOTER_INVERT ? -scaled : scaled;
         if (shooterA != null) {
             if (Math.abs(scaled) < 1e-4 && shooterA instanceof DcMotorEx) {

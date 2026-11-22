@@ -70,31 +70,20 @@ public final class ShooterCalc {
     // Not monotonic on purpose: fixed hood means the near shot needs MORE wheel speed to reach the
     // same target height (48 -> 2679 rpm, 60 -> 2625 rpm). Do not "smooth" this into a line.
 
-    /** Flywheel power at a given distance from the measured table. NaN when unset. */
-    public static double powerForDistance(double distIn) {
-        if (TABLE == null || TABLE.length == 0 || distIn <= 0) return Double.NaN;
-        if (distIn <= TABLE[0][0]) return TABLE[0][1];
-        int last = TABLE.length - 1;
-        if (distIn >= TABLE[last][0]) return TABLE[last][1];
-        for (int i = 0; i < last; i++) {
-            double d0 = TABLE[i][0], d1 = TABLE[i + 1][0];
-            if (distIn >= d0 && distIn <= d1) {
-                double t = (distIn - d0) / (d1 - d0);
-                return TABLE[i][1] + t * (TABLE[i + 1][1] - TABLE[i][1]);
-            }
-        }
-        return TABLE[last][1];
-    }
-
-    private ShooterCalc() {}
-
-    /** Distance in inches from tag area fraction (0..1). Returns -1 when uncalibrated. */
+    /** Distance from a Limelight tag area: d = DIST_K / sqrt(ta). -1 when not calibrated. */
     public static double distanceFromArea(double ta) {
         if (ta <= 0 || DIST_K <= 0) return -1;
         return DIST_K / Math.sqrt(ta);
     }
 
-    /** Flywheel RPM for a distance, from the measured table. Clamps to the ends. */
+    /** Flywheel power at a given distance from the measured table. NaN when unset. */
+    public static double powerForDistance(double distIn) {
+        // RANGE_POWER mode is the encoder-dead fallback, so this must be a 0..1 power.
+        double rpm = rpmForDistance(distIn);
+        if (Double.isNaN(rpm)) return Double.NaN;
+        return rpm / CompetitionTeleOp.SHOOTER_RPM_AT_FULL_POWER;
+    }
+
     public static double rpmForDistance(double distIn) {
         if (TABLE == null || TABLE.length == 0 || distIn <= 0) return Double.NaN;
         if (distIn <= TABLE[0][0]) return TABLE[0][1];
