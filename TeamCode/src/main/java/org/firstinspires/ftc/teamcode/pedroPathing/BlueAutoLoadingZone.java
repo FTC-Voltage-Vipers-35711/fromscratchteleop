@@ -6,7 +6,7 @@ import com.qualcomm.robotcore.eventloop.opmode.Autonomous;
 @Autonomous(name = "Blue Auto (Loading Zone)", group = "Autonomous")
 public class BlueAutoLoadingZone extends AutoPathBase {
     @Override protected boolean shootsFirst() { return true; }
-    @Override protected double finalExtendIn() { return -5.0; }   // stop 5 in short of the wall
+    @Override protected double finalExtendIn() { return -7.0; }   // stop 7 in short of the wall
     @Override protected double alignIn() { return 0.8; }          // tighter, faster turn
     @Override protected double autoAimOffsetDeg() { return 2.0; } // nudge off the right edge
     @Override protected double autoRpmTrim() { return 0.0; }      // power unchanged
