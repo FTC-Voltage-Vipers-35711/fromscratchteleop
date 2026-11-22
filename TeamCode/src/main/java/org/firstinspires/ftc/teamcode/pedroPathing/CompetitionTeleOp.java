@@ -66,10 +66,10 @@ public class CompetitionTeleOp extends OpMode {   // engine only: RedTeleOp / Bl
     public static double RAMP_SECONDS = 2.0;
 
     /** Hard ceiling on drivetrain power, on top of the paddle level. Belts slip near 100%. */
-    public static double MAX_DRIVE_POWER = 1.00;   // full power, no cap
+    public static double MAX_DRIVE_POWER = 0.80;   // hard speed cap
 
     // ---- Exponential throttle ramp: hold the stick and power climbs 0.1 -> 0.8 over 6 s ----
-    public static boolean EXP_RAMP_ENABLED = false;   // raw stick: no throttle build-up
+    public static boolean EXP_RAMP_ENABLED = false;   // no throttle build-up
     /** Where the ramp starts, as a fraction of the driver's stick. */
     public static double RAMP_START = 0.05;   // starts very soft, still reaches 0.80 at RAMP_TIME_S
     /** Where the ramp tops out. */
@@ -77,11 +77,11 @@ public class CompetitionTeleOp extends OpMode {   // engine only: RedTeleOp / Bl
     /** Seconds to go from RAMP_START to RAMP_END. */
     public static double RAMP_TIME_S = 6.0;   // 0.10 -> 0.80 in six seconds
     /** Turn the soft-start ramp back on if the belts start slipping. Off = direct stick. */
-    public static boolean DRIVE_SLEW_ENABLED = false;
+    public static boolean DRIVE_SLEW_ENABLED = true;    // smoothing only: 30/s both ways = 33 ms
     /** Power per second when the stick moves AWAY from zero: 4.0 reaches full in 0.25 s. */
-    public static double DRIVE_RAMP_UP_PER_SEC = 4.0;
+    public static double DRIVE_RAMP_UP_PER_SEC = 30.0;
     /** Power per second when the stick returns or reverses: 18.0 stops in ~60 ms. */
-    public static double DRIVE_RAMP_DOWN_PER_SEC = 18.0;
+    public static double DRIVE_RAMP_DOWN_PER_SEC = 30.0;
     /** Sticks idle this long resets the ramp. */
     public static double RAMP_RESET_MS = 300;
     public static double HEADING_KP = 0.8;
@@ -692,8 +692,9 @@ public class CompetitionTeleOp extends OpMode {   // engine only: RedTeleOp / Bl
         boolean intakeReverse = gamepad1.left_bumper || gamepad2.left_bumper;
         boolean wheelOnSpeedNow = lastShooterTargetRpm > 0
                 && Math.abs(actualShooterRpm() - lastShooterTargetRpm) <= SHOT_READY_RPM;
-        // Feeding is refused until the wheel is on speed; reverse always allowed.
-        boolean feedReady = !FEED_REQUIRES_READY || wheelOnSpeedNow;
+        // Feeding is refused only while a shot is actually being taken and the wheel is off speed.
+        // Loading discs with the trigger must always work, so no shot in progress = always ready.
+        boolean feedReady = !FEED_REQUIRES_READY || !shotHeld || wheelOnSpeedNow;
         double intakePower = 0;
         if (mechAllowed) {
             if (intakeReverse) intakePower = INTAKE_REVERSE_POWER;
@@ -778,8 +779,8 @@ public class CompetitionTeleOp extends OpMode {   // engine only: RedTeleOp / Bl
                 fieldAim.isAnchored() ? "anchored" : "not anchored", TagMap.learnedCount(),
                 fieldAim.deltaDeg(), START_X, START_Y));
         telemetry.addData("odom ff", String.format("%.3f  (yaw %.0f deg/s)", ffPower, yawRateDeg));
-        telemetry.addData("intake power", "%.2f%s", intakePower,
-                (intakeForward && !intakeReverse && !feedReady) ? "   BLOCKED: wheel not on speed" : "");
+        telemetry.addData("intake power", "%.2f / limit %.0f%%%s", intakePower, INTAKE_POWER * 100,
+                (intakeForward && !intakeReverse && !feedReady) ? "   BLOCKED: shot in progress, wheel off speed" : "");
         telemetry.addData("intake current A", String.format("%.1f / %.1f limit%s", intakeCurrentA,
                 INTAKE_CURRENT_LIMIT_A, intakeTripped ? "  TRIPPED - release to reset" : ""));
         telemetry.addData("drivetrain", follower == null ? "MISSING" : "ok");
@@ -820,8 +821,13 @@ public class CompetitionTeleOp extends OpMode {   // engine only: RedTeleOp / Bl
             boolean feedOn = intakePower > 0.01;
             if (feedOn != lastFeedOn) {
                 lastFeedOn = feedOn;
-                android.util.Log.i("SHOT_EVENT", String.format("FEED %s power=%.2f wheel=%.0f target=%.0f",
-                        feedOn ? "ON " : "OFF", intakePower, actualShooterRpm(), lastShooterTargetRpm));
+                android.util.Log.i("SHOT_EVENT", String.format("FEED %s power=%.2f wheel=%.0f target=%.0f shot=%s",
+                        feedOn ? "ON " : "OFF", intakePower, actualShooterRpm(), lastShooterTargetRpm, shotHeld));
+            }
+            if (intakeForward && !feedReady && !feedBlockLogged) {
+                feedBlockLogged = true;
+                android.util.Log.i("SHOT_EVENT", String.format("FEED BLOCKED shot=%s wheel=%.0f target=%.0f",
+                        shotHeld, actualShooterRpm(), lastShooterTargetRpm));
             }
             boolean locked = turretLocked();
             if (locked != lastLocked) {
@@ -1209,7 +1215,7 @@ public class CompetitionTeleOp extends OpMode {   // engine only: RedTeleOp / Bl
     }
 
     /** Power added per rpm of error, on top of the feed-forward. 0.0012 = full power at ~830 rpm off. */
-    public static double RPM_P_GAIN = 0.0012;
+    public static double RPM_P_GAIN = 0.0006;   // was 0.0012; that hunted around the target
     /** Kept for compatibility with older OpModes; the new law has no boost/brake phases. */
     public static boolean SPINUP_BOOST = false;
     public static boolean SPINDOWN_BRAKE = false;
