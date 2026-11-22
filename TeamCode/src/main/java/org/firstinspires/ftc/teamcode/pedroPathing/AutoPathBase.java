@@ -37,10 +37,11 @@ public abstract class AutoPathBase extends OpMode {
 
     /**
      * Added to the table rpm for the auto shot. Negative = slower = lands lower on the hive.
-     * Autos default to -120 rpm: the table was tuned in TeleOp (ammo fed by hand) and in an auto
-     * the disc sits in the wheel differently, so the same rpm lands ON TOP of the hive.
+     * The table was tuned in TeleOp (ammo fed by hand) and in an auto the disc sits in the wheel
+     * differently, so the same rpm lands ON TOP of the hive. -120 was still ~3 in high (blue
+     * garden, 2026-11-21) so the default is now -250. One number, all autos.
      */
-    protected double autoRpmTrim() { return -120.0; }
+    protected double autoRpmTrim() { return -250.0; }
 
     /** Push every INTERMEDIATE waypoint this far along its incoming leg (0 = untouched). */
     protected double viaExtendIn() { return 0; }
@@ -112,11 +113,21 @@ public abstract class AutoPathBase extends OpMode {
      */
     protected boolean rotate180() { return false; }
 
+    /**
+     * Mirror across the field's HORIZONTAL centre line (y -> 144 - y, heading -> -heading).
+     * The blue garden sits at the opposite END of the field from the red one (like the loading
+     * zones), not beside it, so the vertical mirror drove it the wrong way across the field.
+     */
+    protected boolean mirrorY() { return false; }
+
     private Pose mirror(double x, double y, double headingDeg) {
         if (isBlue()) {
             if (rotate180()) {
                 return new Pose(FIELD_WIDTH_IN - x, FIELD_WIDTH_IN - y,
                         Math.toRadians(headingDeg + 180));
+            }
+            if (mirrorY()) {
+                return new Pose(x, FIELD_WIDTH_IN - y, Math.toRadians(-headingDeg));
             }
             return new Pose(FIELD_WIDTH_IN - x, y, Math.toRadians(180 - headingDeg));
         }
