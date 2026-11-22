@@ -190,6 +190,8 @@ public class CompetitionTeleOp extends OpMode {   // engine only: RedTeleOp / Bl
 
     /** Keep the turret still inside this error band while the shot button is held (vibration noise). */
     public static double SHOT_HOLD_DEG = 6.0;
+    /** The wheel must hold the band this long before it counts as ready (ms). */
+    public static double READY_HOLD_MS = 250;
     /** "READY" band for the wheel, rpm. Also the band the FEEDER is gated on. */
     public static double SHOT_READY_RPM = 120;
     /**
@@ -321,6 +323,7 @@ public class CompetitionTeleOp extends OpMode {   // engine only: RedTeleOp / Bl
     private double lastTurretPower = Double.NaN, lastShooterPower = Double.NaN, lastIntakePower = Double.NaN;
     private boolean shotLatched;
     private boolean wheelBeeped, turretBeeped, feedBlockLogged, lastShotHeld, lastFeedOn, lastLocked, staleLogged;
+    private long wheelBandSinceMs;
     private android.media.ToneGenerator tone;
     private double shotLatchPower, shotLatchRpm, shotLatchTrim = Double.NaN;
 
@@ -732,8 +735,7 @@ public class CompetitionTeleOp extends OpMode {   // engine only: RedTeleOp / Bl
         setShooterSpeed(shooterPower, targetRpm);
 
         // ---- ready signals, same behaviour as Auto Shot Test ----
-        boolean wheelOnSpeed = shotHeld && lastShooterTargetRpm > 0
-                && Math.abs(actualShooterRpm() - lastShooterTargetRpm) <= SHOT_READY_RPM;
+        boolean wheelOnSpeed = shotHeld && wheelSettled();
         boolean turretOnTarget = turretLocked();
         if (!shotHeld) wheelBeeped = false;
         if (wheelOnSpeed && !wheelBeeped) {
@@ -752,8 +754,7 @@ public class CompetitionTeleOp extends OpMode {   // engine only: RedTeleOp / Bl
         // Intake is deliberately available on BOTH pads: the driver can feed while moving.
         boolean intakeForward = gamepad1.left_trigger > TRIGGER_DEADBAND || gamepad2.left_trigger > TRIGGER_DEADBAND;
         boolean intakeReverse = gamepad1.left_bumper || gamepad2.left_bumper;
-        boolean wheelOnSpeedNow = lastShooterTargetRpm > 0
-                && Math.abs(actualShooterRpm() - lastShooterTargetRpm) <= SHOT_READY_RPM;
+        boolean wheelOnSpeedNow = wheelSettled();
         // Feeding is refused only while a shot is actually being taken and the wheel is off speed.
         // Loading discs with the trigger must always work, so no shot in progress = always ready.
         boolean feedReady = !FEED_REQUIRES_READY || !shotHeld || wheelOnSpeedNow;
@@ -870,9 +871,11 @@ public class CompetitionTeleOp extends OpMode {   // engine only: RedTeleOp / Bl
 
             // One line per second that answers "why did/didn't it shoot".
             android.util.Log.i("SHOT_TELEM", String.format(
-                    "want=%.0f now=%.0f ready=%s lock=%s tx=%.1f range=%.1f trig=%s bumper=%s auto=%s feed=%.2f feedOk=%s trip=%s V=%.1f",
-                    wantedRpm, actualShooterRpm(), wheelOnSpeedNow, turretLocked(), tx, range,
-                    shotHeld, gamepad1.right_bumper, AUTO_SHOOT, intakePower, feedReady, intakeTripped, batteryVoltage));
+                    "want=%.0f now=%.0f ready=%s lock=%s tx=%.1f range=%.1f trig=%s bumper=%s auto=%s feed=%.2f feedOk=%s trip=%s V=%.1f ffVolt=%.2f",
+                    wantedRpm, actualShooterRpm(), wheelSettled(), turretLocked(), tx, range,
+                    shotHeld, gamepad1.right_bumper, AUTO_SHOOT, intakePower, feedReady, intakeTripped, batteryVoltage,
+                    SHOOTER_VOLTAGE_COMP && batteryVoltage > SHOOTER_MIN_VOLTAGE
+                            ? Math.min(1.15, Math.max(0.85, SHOOTER_NOMINAL_VOLTAGE / batteryVoltage)) : 1.0));
 
             // Edge events only: these are what a match log is actually read for.
             if (shotHeld != lastShotHeld) {
@@ -1046,6 +1049,19 @@ public class CompetitionTeleOp extends OpMode {   // engine only: RedTeleOp / Bl
                 && Math.signum(target) == Math.signum(current);
         double rate = speedingUp ? DRIVE_RAMP_UP_PER_SEC : DRIVE_RAMP_DOWN_PER_SEC;
         return slew(current, target, rate * dt);
+    }
+
+    /**
+     * Wheel settled: inside SHOT_READY_RPM of the target CONTINUOUSLY for READY_HOLD_MS.
+     * The plain band test was enough to let the feeder open while the wheel was still sweeping
+     * through the target on spin-up, which is why fresh-battery shots flew hot.
+     */
+    private boolean wheelSettled() {
+        double target = lastShooterTargetRpm;
+        if (target <= 0) { wheelBandSinceMs = 0; return false; }
+        if (Math.abs(actualShooterRpm() - target) > SHOT_READY_RPM) { wheelBandSinceMs = 0; return false; }
+        if (wheelBandSinceMs == 0) wheelBandSinceMs = System.currentTimeMillis();
+        return System.currentTimeMillis() - wheelBandSinceMs >= READY_HOLD_MS;
     }
 
     /** True when the turret is pointed at the hive closely enough to shoot. */
@@ -1309,7 +1325,12 @@ public class CompetitionTeleOp extends OpMode {   // engine only: RedTeleOp / Bl
         }
         if (rpm > 0) {
             double measured = Math.abs(actualShooterRpm());
-            double ff = clamp(rpm / SHOOTER_RPM_AT_FULL_POWER, 0, 1);
+            // Feed-forward is defined at SHOOTER_NOMINAL_VOLTAGE on a healthy pack. A fresh pack
+            // makes the same power spin faster, which is what "way faster on a fresh battery"
+            // was. Scale ONLY the ff term by the measured pack, and let the P term do the rest.
+            double voltScale = SHOOTER_VOLTAGE_COMP && batteryVoltage > SHOOTER_MIN_VOLTAGE
+                    ? clamp(SHOOTER_NOMINAL_VOLTAGE / batteryVoltage, 0.85, 1.15) : 1.0;
+            double ff = clamp(rpm / SHOOTER_RPM_AT_FULL_POWER * voltScale, 0, 1);
             double cmd = clamp(ff + RPM_P_GAIN * (rpm - measured), 0, 1);
             closedLoopRpm = true;
             applyWheelPower(cmd);
