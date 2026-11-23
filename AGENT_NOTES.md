@@ -196,3 +196,41 @@ linear interpolation to behave.
   `TAGMAP` (learned tag positions).
 - `adb -s <hub-serial> logcat -d | grep TELEOP_TELEM` works with the laptop on the hub's USB-C.
   Wireless adb over the robot's AP also works when 5555 is open.
+
+---
+
+## 9. 2026-11-22 game day — final state
+
+**OpModes.** Group `1 Match` (top of the DS list): Blue/Red Auto (Garden), Blue/Red Auto
+(Loading Zone), Blue/Red TeleOp, Unhinged. Group `9 Diagnostics`: Shooter Tune, Auto Shot Test,
+Pinpoint Test, Shooter/Turret Test, Limelight Turret/Aim, Tuning, PidDriveTeleOp, Motor Direction
+Test, Drive Mix Diagnostic. FirstPedropathing and TestAutonomous(Red/Blue) are unregistered but
+kept in source.
+
+**TeleOp drive.** 45 % cap, no throttle ramp, 3/s up / 6/s down slew (~150 ms), BRAKE on release
+via `MecanumConstants.useBrakeModeInTeleOp(true)`. Heading PID and straight-line lock REMOVED —
+raw stick turning. Intake works from both pads and is only gated while a shot is actually being
+taken.
+
+**Shooter.** One law, no boost/velocity handover:
+`cmd = rpm/3430 + 0.0008*(rpm-measured) + 0.0012*integral(err)dt`, integral clamped +-1500 and
+reset at zero command. The integrator is what makes it battery-independent; P-only left a standing
+error of ~220 rpm. Feed opens only after the wheel holds SHOT_READY_RPM (200) for READY_HOLD_MS
+(120 ms). AUTO_SHOOT idling is ON (turret within 12 deg) because a cold spin-up is 1.2-1.5 s of
+pure motor torque and cannot be tuned away.
+
+**Table** (wheel rpm, indexed by REPORTED range): {45,2700} {48,2679} {60,2536} {79,2820}.
+Deliberately non-monotonic. Tape from the LENS. 60 in row verified 4/4 discs.
+
+**Autos.** Pivot-then-straight legs (heading = travel or exact reverse, 1.5 in align), Ramp only on
+leg 1, Ramp 0.05 -> 0.80 over 6 s. Garden: shoot preload then drive, +4 in into parking. Loading
+zone: wait up to 18 s for own hive tag, aim 2 deg off-centre, shoot at table rpm -250, else drive;
+park -8 in (red) / -7 in (blue). Blue garden uses its own explicit waypoints (same as red, travels
+-x). Blue loading zone uses rotate180 mirroring. Debug logging: `AUTO_LEG`, `AUTO_POS`,
+`AUTO_PATH`, `AUTO_SHOT`.
+
+**Hardware open.** Pinpoint is dead on I2C (`cbExpected=5 cbRead=0`, ~1890/run; DS reports
+"Error communicating with I2C device(s) 'pc'"). Config is correct and it enumerates. No odometry =
+no auto pose, field aim and feed-forward auto-disable (see `HW_REPORT`). Use `Pinpoint Test` to
+tell cable from device. Expansion Hub also browned out once and logged a full power loss; power
+cycle restored module 3.
