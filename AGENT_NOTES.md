@@ -234,3 +234,54 @@ park -8 in (red) / -7 in (blue). Blue garden uses its own explicit waypoints (sa
 no auto pose, field aim and feed-forward auto-disable (see `HW_REPORT`). Use `Pinpoint Test` to
 tell cable from device. Expansion Hub also browned out once and logged a full power loss; power
 cycle restored module 3.
+
+---
+
+## 10. 2026-11-29 — shot cycle time (why a cycle felt endless)
+
+The complaint was "it took SOO long to shoot into the hive". Reading the path, the time was not one
+slow thing, it was four things in series. All four are now fixed in `CompetitionTeleOp`, each behind
+a `@Configurable` flag so a match day can revert one without a rebuild.
+
+1. **Spin-up waited for the turret.** `AUTO_SHOOT` only ran when `turretOnHive()` (tx within 12 deg)
+   AND the tag was < 150 ms old. So: swing turret (~2 s at 0.22 power / ~20 deg/s), *then* spin
+   (~1.3 s), then feed. Now `AUTO_SHOOT_NEEDS_TURRET = false`: the wheel spins as soon as a range
+   exists. Aim and spin are independent axes and must run in parallel.
+2. **Any tag gap killed the wheel.** Driving or collecting points the camera away from the hive, no
+   fresh tag, no spin, cold start on return. Now `SPIN_MEMORY_MS = 3000`: the last good table rpm
+   (`lastGoodRpm`) keeps the wheel warm for 3 s after the tag is lost.
+3. **Two-button scoring.** The operator had to hold the shoot trigger AND the intake trigger while
+   watching for the ready blip. Now `AUTO_FEED = true`: the shoot trigger spins and feeds, gated on
+   the same wheel check. Left trigger stays manual for loading discs.
+4. **Spin-up did not use the power it had.** The law starts at `ff = rpm/3430` (0.78 for the 48 in
+   row), so a cold wheel accelerates at 78 % power. Now `SPINUP_BOOST`: full power while measured is
+   more than `SPINUP_BOOST_RPM` (250) below target, integrator frozen during the boost. A power law
+   cannot overshoot its own equilibrium, so the boost is free time; after each disc the same branch
+   is the recovery boost.
+
+Supporting changes:
+
+- `FEED_ONE_SIDED` (default on): the feed gate is `err >= -SHOT_READY_RPM` and
+  `err <= SHOT_READY_OVER_RPM` (120). A slow disc always falls short; a fast one only flies long.
+  Symmetric +-200 was stalling bursts on the high side for no accuracy gain.
+- After the first disc of a burst the gate is the instantaneous band (`wheelInBandNow()`), not the
+  120 ms settle. The settle is still required for the first disc, so a spin-up sweep cannot fire.
+- Intake set to `ZeroPowerBehavior.BRAKE`: it used to coast a half-speed disc into the flywheel
+  during recovery, and that disc was the miss.
+- `MANUAL` bulk caching on every Lynx hub + `clearBulkCache()` once per loop. Every `getVelocity()`,
+  `getCurrent()` and voltage read was its own I2C round trip; loop time is now on telemetry
+  (`loop ms / hubs`). Teams that measured this report 50 ms -> 16 ms loops and a visibly faster PID.
+- `SHOT_TIMING` logcat line per disc: `ball=n press_to_ready=.. ready_to_ball=.. ball_gap=..`.
+  That is the number that decides whether the burst actually flows; measure it before tuning
+  anything else.
+
+**Not changed, and why.** Turret traverse is still ~20 deg/s (MAX_POWER 0.22). 0.35 browned out the
+5 V rail and dropped the Limelight off USB, so this is a power-supply problem, not a gain problem:
+fix it with a separately powered Limelight (or a big cap on the 5 V rail) and only then raise
+`TurretAim.MAX_POWER` and calibrate `TurretAim.DEG_PER_SEC` with the existing TURRET_CAL.
+
+**Field data worth copying.** Infinity Tech Robotics (DECODE portfolio): 3 discs manually = 2.1 s,
+one-button state machine = 0.8 s (62 %); RPM drop after a launch cost them 4-5 s of pause until PID
+velocity recovery brought it under 1 s. Exodius: 3 shots / 0.9 s, replaced a kicker with a transfer
+wheel for "instant feed". 18270: 3 discs / 1.5 s, limited by the kicker, three wheels for inertia.
+The mechanical lesson is consistent: **more flywheel inertia + a transfer wheel, not a kicker**.
