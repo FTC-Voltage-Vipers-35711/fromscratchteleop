@@ -2,6 +2,7 @@ package org.firstinspires.ftc.teamcode.pedroPathing;
 
 import com.qualcomm.robotcore.hardware.CRServo;
 import com.qualcomm.robotcore.hardware.HardwareMap;
+import com.qualcomm.robotcore.hardware.PwmControl;
 import com.qualcomm.robotcore.hardware.Servo;
 
 /**
@@ -91,6 +92,11 @@ public final class Turret {
         try {
             Servo s = hardwareMap.get(Servo.class, name);
             if (s != null) {
+                if (s instanceof PwmControl) {
+                    try {
+                        ((PwmControl) s).setPwmRange(new PwmControl.PwmRange(500, 2500));
+                    } catch (Exception ignored) { }
+                }
                 if (a == null) a = s; else b = s;
                 return true;
             }
@@ -147,12 +153,21 @@ public final class Turret {
     }
 
     private void writePositionServos(double pos) {
-        write(a, pos, true);
-        write(b, MIRROR_B ? 1 - pos : pos, false);
+        if (ONLY != 2) write(a, pos, true);
+        if (ONLY != 1) write(b, MIRROR_B ? 1 - pos : pos, false);
     }
 
     private static double clamp(double v, double lo, double hi) {
         return Math.max(lo, Math.min(hi, v));
+    }
+
+    /** Port numbers of servo A / B (-1 if missing), for telemetry diagnostics. */
+    public int portA() {
+        return a != null ? a.getPortNumber() : (ca != null ? ca.getPortNumber() : -1);
+    }
+
+    public int portB() {
+        return b != null ? b.getPortNumber() : (cb != null ? cb.getPortNumber() : -1);
     }
 
     /** Position of servo A (position mode) or last power (continuous mode), for telemetry. */

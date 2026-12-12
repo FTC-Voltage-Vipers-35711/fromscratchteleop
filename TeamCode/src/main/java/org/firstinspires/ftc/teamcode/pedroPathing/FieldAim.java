@@ -69,6 +69,41 @@ public final class FieldAim {
         return anchored;
     }
 
+    /**
+     * Anchor without a tag: at match start the robot sits at a known pose and the turret is
+     * physically parked backwards, so its world bearing is known. That is enough to swing the
+     * turret onto the hive before the first tag is ever seen, which is the whole point - the
+     * camera then only has to fine-lock instead of searching.
+     *
+     * @param turretAngleDeg turret bearing relative to the robot's nose, degrees
+     */
+    public void seedAnchor(double turretAngleDeg) {
+        deltaDeg = wrap180(turretAngleDeg);
+        anchored = true;
+        lastErr = 0;
+        deriv = 0;
+        out = 0;
+    }
+
+    /** World bearing from the robot to a point, degrees. */
+    public static double bearingTo(Pose pose, double wx, double wy) {
+        return Math.toDegrees(Math.atan2(wy - pose.getY(), wx - pose.getX()));
+    }
+
+    /**
+     * Aim at a fixed field point using odometry only - no tag, no map. This is the coarse stage:
+     * it puts the hive inside the camera's field of view so the vision loop can fine-lock, instead
+     * of the driver having to turn the whole robot.
+     */
+    public double updateToPoint(Pose pose, double wx, double wy) {
+        long now = System.nanoTime();
+        double dt = lastNs == 0 ? 0.02 : Math.min((now - lastNs) / 1e9, 0.1);
+        lastNs = now;
+        if (!anchored) return slew(out, 0, dt);
+        double wanted = wrap180(bearingTo(pose, wx, wy) - Math.toDegrees(pose.getHeading()));
+        return drive(wanted, dt);
+    }
+
     public double deltaDeg() {
         return deltaDeg;
     }
@@ -155,6 +190,11 @@ public final class FieldAim {
 
         // Coarse aim from the map.
         double wanted = wrap180(bearing - Math.toDegrees(pose.getHeading()));
+        return drive(wanted, dt);
+    }
+
+    /** Shared PD on the turret angle error. `wanted` is the turret bearing relative to the nose. */
+    private double drive(double wanted, double dt) {
         double err = wrap180(wanted - deltaDeg);
 
         if (Math.abs(err) <= DEADBAND_DEG) {

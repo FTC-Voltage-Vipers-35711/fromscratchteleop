@@ -29,8 +29,8 @@ public class MotorDirectionTest extends LinearOpMode {
         // Same directions as Constants.driveConstants
         fl.setDirection(DcMotorSimple.Direction.REVERSE);
         bl.setDirection(DcMotorSimple.Direction.FORWARD);
-        fr.setDirection(DcMotorSimple.Direction.FORWARD);
-        br.setDirection(DcMotorSimple.Direction.FORWARD);
+        fr.setDirection(DcMotorSimple.Direction.REVERSE);
+        br.setDirection(DcMotorSimple.Direction.REVERSE);
 
         telemetry.addLine("ROBOT ON BLOCKS. Hold X=front left, Y=front right, A=back left, B=back right.");
         telemetry.addLine("Each wheel's TOP should move toward the FRONT of the robot.");

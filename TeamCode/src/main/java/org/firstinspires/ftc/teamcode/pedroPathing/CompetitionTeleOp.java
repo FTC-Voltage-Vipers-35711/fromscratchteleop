@@ -38,6 +38,8 @@ import java.util.List;
  *   left stick ............ forward / strafe        right stick X ....... turn
  *   A ..................... speed DOWN   100% -> 50% -> 10% -> 100%
  *   B ..................... speed UP      10% -> 50% -> 100% -> 10%
+ *   X ..................... RELOCALISE: "I am at the parking-zone start" (pose + turret + aim)
+ *   Y ..................... LEARN HIVE: logs the pose/bearing needed to bake FieldMap's hive point
  *
  * Speed paddles scale the drivetrain only, never the turret, intake or flywheel.
  *
@@ -108,6 +110,10 @@ public class CompetitionTeleOp extends OpMode {   // engine only: RedTeleOp / Bl
     public static double INTAKE_CURRENT_LIMIT_A = 6.0;
     /** Must stay above the limit this long before tripping, so a startup spike does not count. */
     public static double INTAKE_TRIP_HOLD_MS = 200;
+    /** A running feeder draws at least this much. Below it, the motor is not being powered. */
+    public static double INTAKE_IDLE_CURRENT_A = 0.15;
+    /** Commanded but drawing nothing for this long means dead plug/port, ms. */
+    public static double INTAKE_DEAD_MS = 400;
     /** After tripping, stay off this long even after the button is released. */
     public static double INTAKE_TRIP_COOLDOWN_MS = 1500;
     public static double INTAKE_REVERSE_POWER = -1.0;
@@ -155,8 +161,13 @@ public class CompetitionTeleOp extends OpMode {   // engine only: RedTeleOp / Bl
     public static double SHOOTER_WHEEL_PER_MOTOR = 2.0 / 3.0;
     /** Closed-loop flywheel speed. Auto-disables when the encoders report nothing. */
     public static boolean SHOOTER_USE_ENCODER = true;
-    /** Open-loop fallback: measured wheel RPM at full power, used for power = rpm / this. */
-    public static double SHOOTER_RPM_AT_FULL_POWER = 3430;   // 2026-11-20 measured 3429 at 12.9 V
+    /**
+     * Wheel RPM at full power, and the denominator of the whole feed-forward.
+     * RE-MEASURED 2026-11-29 from the bench's own PID trace, four weights fitted: holding 2657 rpm
+     * took 0.599 power, so full power is ~4430, not the old 3430. With 3430 the feed-forward was
+     * 30 % high, the wheel overshot to 3086 on every spin-up and the integrator fought it for 3 s.
+     */
+    public static double SHOOTER_RPM_AT_FULL_POWER = 4400;
 
     /**
      * No encoder means no RPM control, so the shot is only repeatable if power is corrected for
@@ -197,6 +208,14 @@ public class CompetitionTeleOp extends OpMode {   // engine only: RedTeleOp / Bl
      */
     public static boolean AUTO_FEED = true;
     /**
+     * Auto-feed needs the turret roughly on the hive too. Without it, holding the trigger while the
+     * turret is still swinging dumps discs into the wall - the old two-button flow had the operator
+     * watching the FIRE banner, this one does not.
+     */
+    public static boolean AUTO_FEED_REQUIRES_AIM = true;
+    /** Aim window for auto-feed, degrees of tx. Wider than TURRET_READY_DEG so it does not chatter. */
+    public static double AUTO_FEED_AIM_DEG = 6.0;
+    /**
      * A slow disc always falls short, a fast one only flies long. Gate the feeder on the LOW side
      * only, with a lenient high side: a burst then keeps feeding through a small overspeed instead
      * of stalling the whole magazine on a symmetric band.
@@ -205,19 +224,36 @@ public class CompetitionTeleOp extends OpMode {   // engine only: RedTeleOp / Bl
     /** How far ABOVE target still counts as fireable when FEED_ONE_SIDED (rpm). */
     public static double SHOT_READY_OVER_RPM = 120;   // ~18 in of extra range, not a wild miss
     /**
+     * Hysteresis on the feeder gate, rpm. The wheel rings roughly +-80 rpm around its target even
+     * with nothing passing (logged 2026-11-29: 2486..2743 around 2569), so a single-threshold gate
+     * strobes every loop and the feeder stutters instead of running. Open in band, close only on a
+     * real excursion past the band by this much.
+     */
+    public static double FEED_GATE_HYST_RPM = 250;
+    /** The feeder must stay on this long before it counts as one disc (debounce, ms). */
+    public static double BALL_MIN_MS = 50;
+    /** A disc passing the flywheel steals at least this many rpm. */
+    public static double FEED_DIP_RPM = 60;
+    /** Feeder running this long with no dip means nothing is arriving (belt slip / empty). */
+    public static double FEED_NO_DISC_MS = 1200;
+    /**
      * Full power while the wheel is this far below target, then the PI takes over. A flywheel has
      * no overshoot problem with a power law: at the target the command equals its own equilibrium.
      */
     public static boolean SPINUP_BOOST = true;
     public static double SPINUP_BOOST_RPM = 250;
+    /** How far ahead the boost exit looks, seconds. Bigger = stop short, smaller = overshoot. */
+    public static double BOOST_LEAD_S = 0.20;
     /** Ready signal: rumble the pad when the wheel is on speed, and when the turret is locked. */
     public static boolean READY_BEEPS = true;
     public static double TURRET_READY_DEG = 2.5;
     /**
-     * Idle spin. OFF: the wheel runs only while the right trigger is held, per the driver's call.
-     * Pad1 BACK flips it at runtime if you ever want the old hands-off behaviour back.
+     * Idle spin. FALSE: the wheel runs ONLY while the right trigger is held (driver's call
+     * 2026-11-29). Until the robot has a physical gate at the throat, any hands-off spin will
+     * eventually drag a staged disc through on its own, so there is no pre-spin.
+     * Pad1 BACK flips it at runtime if that ever changes.
      */
-    public static boolean AUTO_SHOOT = true;
+    public static boolean AUTO_SHOOT = false;
     /** "Locked" for the idle spin: tx inside this band, degrees. */
     public static double AUTO_SHOOT_LOCK_DEG = 12.0;   // start idling early: spin-up is the bottleneck
     /**
@@ -225,12 +261,20 @@ public class CompetitionTeleOp extends OpMode {   // engine only: RedTeleOp / Bl
      * independent axes and running them in series is what made a cycle feel endless. False = keep
      * the wheel at the table rpm as soon as a range exists, however far the turret still has to go.
      */
-    public static boolean AUTO_SHOOT_NEEDS_TURRET = false;
+    public static boolean AUTO_SHOOT_NEEDS_TURRET = true;
     /**
-     * Keep the wheel spinning this long after the hive leaves the frame (driving, collecting). A
-     * cold wheel costs ~1.2-1.5 s at full power; a 3 s spin memory costs only battery.
+     * Never idle-spin while the drivetrain is moving. A staged disc resting in the throat is pulled
+     * through by a spinning flywheel, so a wheel that runs while driving fires discs on its own
+     * (seen 2026-11-29: "it starts shooting by itself when it sees the hive").
      */
-    public static double SPIN_MEMORY_MS = 3000;
+    public static boolean AUTO_SHOOT_NEEDS_STILL = true;
+    /** Sticks below this count as stationary for the idle spin. */
+    public static double AUTO_SHOOT_STILL = 0.03;
+    /**
+     * Keep the wheel spinning this long after the hive leaves the frame. Short on purpose: with
+     * AUTO_SHOOT_NEEDS_TURRET the memory only has to cover a dropped frame or two.
+     */
+    public static double SPIN_MEMORY_MS = 600;
     /** Two tags in frame make the range jump; latch it when the shot starts so speed cannot change. */
 
     // ---- Live shot trim: dpad DOWN = too short (more power), dpad UP = too high (less) ----
@@ -264,6 +308,12 @@ public class CompetitionTeleOp extends OpMode {   // engine only: RedTeleOp / Bl
     private double calTx0, calTx1, calPower;
     /** Coarse aim from odometry + learned goal position; vision only trims when available. */
     public static boolean USE_FIELD_AIM = true;
+    /**
+     * Seed the turret's world bearing at match start from the known start pose plus the physically
+     * parked (backwards) turret. Without it, field aim does nothing until the first tag is seen -
+     * which is exactly the moment the driver is hunting for the hive.
+     */
+    public static boolean FIELD_AIM_SEED = true;
 
     // ---- Field frame: where the robot is placed at init, in field inches/degrees ----
     /** Blue loading-zone start. Set these to the real coordinates once measured. */
@@ -346,6 +396,16 @@ public class CompetitionTeleOp extends OpMode {   // engine only: RedTeleOp / Bl
     private long lastShooterNs;
     private android.media.ToneGenerator tone;
     private double shotLatchPower, shotLatchRpm, shotLatchTrim = Double.NaN;
+    /** Feeder gate (shared implementation) and the debounce for counting one disc. */
+    private final FeedGate gate = new FeedGate();
+    private long feedOnSinceMs;
+    private boolean ballCounted;
+    /** True when the feeder has been commanded for a while but its encoder reports no motion. */
+    private boolean intakeStalled;
+    private long intakeStallSinceMs;
+    /** Belt-slip detector: feeder running with no rpm dip = no disc actually arriving. */
+    private long feedNoDiscSinceMs;
+    private boolean noDiscLogged;
     /** Hubs put into MANUAL bulk-caching mode: cache is cleared once per loop. */
     private final java.util.List<com.qualcomm.hardware.lynx.LynxModule> hubs = new java.util.ArrayList<>();
     private double loopMs;
@@ -407,7 +467,9 @@ public class CompetitionTeleOp extends OpMode {   // engine only: RedTeleOp / Bl
 
         try {
             intake = hardwareMap.get(DcMotor.class, INTAKE_NAME);
-            intake.setMode(DcMotor.RunMode.RUN_USING_ENCODER);
+            // NO ENCODER on this motor. RUN_USING_ENCODER with no encoder is how a REV motor ends
+            // up "commanded but silent", which is exactly what the 2026-11-29 feeder did.
+            intake.setMode(DcMotor.RunMode.RUN_WITHOUT_ENCODER);
             // BRAKE, so the feeder stops between discs instead of coasting a half-speed disc into
             // the flywheel during recovery. A dribbled disc is a short shot, not a missed beat.
             intake.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.BRAKE);
@@ -432,6 +494,12 @@ public class CompetitionTeleOp extends OpMode {   // engine only: RedTeleOp / Bl
         } catch (Exception e) {
             hubs.clear();             // fall back to per-read transactions, still correct
         }
+
+        // Start pose from the verified per-alliance field map (see FieldMap).
+        double[] startPose = FieldMap.start(ALLIANCE == Alliance.BLUE);
+        START_X = startPose[0];
+        START_Y = startPose[1];
+        START_HEADING_DEG = startPose[2];
 
         try {
             follower = Constants.createFollower(hardwareMap);
@@ -477,6 +545,14 @@ public class CompetitionTeleOp extends OpMode {   // engine only: RedTeleOp / Bl
         prevNanos = System.nanoTime();
         if (follower != null) targetHeading = follower.getPose().getHeading();
         prevHeading = targetHeading;
+        fieldAim.reset();
+        // The robot is at a known pose and the turret is parked backwards, so the turret's world
+        // bearing is known without a tag. Seed it: the turret can swing onto the hive immediately,
+        // and the first tag sighting corrects the seed instead of establishing it.
+        if (FIELD_AIM_SEED) fieldAim.seedAnchor(FieldMap.TURRET_HOME_DEG);
+        android.util.Log.i("AIM_EVENT", String.format(
+                "start pose %.0f,%.0f,%.0f seed=%.0f anchored=%s",
+                START_X, START_Y, START_HEADING_DEG, FieldMap.TURRET_HOME_DEG, fieldAim.isAnchored()));
     }
 
     @Override
@@ -532,6 +608,8 @@ public class CompetitionTeleOp extends OpMode {   // engine only: RedTeleOp / Bl
         if (gamepad1.leftStickButtonWasPressed()) shotPowerTrim = 0;
         shotPowerTrim = clamp(shotPowerTrim, -SHOT_TRIM_MAX, SHOT_TRIM_MAX);
         if (gamepad1.backWasPressed()) AUTO_SHOOT = !AUTO_SHOOT;
+        if (gamepad2.xWasPressed()) relocalize();
+        if (gamepad2.yWasPressed()) logHiveBearing();
         if (gamepad1.leftStickButtonWasPressed()) {
             aim.reset();
             aim.zeroAngle();          // turret must be parked backwards when this is pressed
@@ -661,8 +739,13 @@ public class CompetitionTeleOp extends OpMode {   // engine only: RedTeleOp / Bl
                 turretPower = 0;
             } else if (USE_FIELD_AIM) {
                 // Odometry points the turret; the camera only trims when it can see the goal.
-                double p = fieldAim.update(follower != null ? follower.getPose() : new com.pedropathing.geometry.Pose(),
-                        tx - AIM_OFFSET_DEG, aimRange, haveTag && freshTag(), tagId);
+                // No tag at all: swing to the configured hive point so the camera can lock without
+                // the driver turning the whole robot.
+                com.pedropathing.geometry.Pose pose = follower != null
+                        ? follower.getPose() : new com.pedropathing.geometry.Pose();
+                double p = freshAim
+                        ? fieldAim.update(pose, tx - AIM_OFFSET_DEG, aimRange, true, tagId)
+                        : fieldAim.updateToPoint(pose, hiveAimX(), hiveAimY());
                 // tagId is negative when averaging tags, so hasTag() cannot match: gate on anchor.
                 turretPower = fieldAim.isAnchored() && !aim.atLimit()
                         ? p
@@ -704,7 +787,11 @@ public class CompetitionTeleOp extends OpMode {   // engine only: RedTeleOp / Bl
                 lastGoodRpm = wantedRpm;
                 lastRangeMs = rangeNowMs;
             }
-            boolean spinMemory = AUTO_SHOOT && lastGoodRpm > 0
+            boolean still = !AUTO_SHOOT_NEEDS_STILL
+                    || (Math.abs(slewForward) < AUTO_SHOOT_STILL
+                        && Math.abs(slewStrafe) < AUTO_SHOOT_STILL
+                        && Math.abs(slewTurn) < AUTO_SHOOT_STILL);
+            boolean spinMemory = AUTO_SHOOT && still && lastGoodRpm > 0
                     && rangeNowMs - lastRangeMs <= SPIN_MEMORY_MS
                     && (!AUTO_SHOOT_NEEDS_TURRET || turretOnHive());
 
@@ -792,11 +879,15 @@ public class CompetitionTeleOp extends OpMode {   // engine only: RedTeleOp / Bl
         boolean intakeReverse = gamepad1.left_bumper || gamepad2.left_bumper;
         // One-finger scoring: holding the shoot trigger also runs the feeder, gated exactly like a
         // manual feed (wheel on speed). Manual intake keeps working for loading discs.
-        boolean autoFeeding = AUTO_FEED && shotHeld && !intakeForward && !intakeReverse;
+        // The aim gate only applies to the automatic path, and only when a tag is actually visible:
+        // with no tag the operator may be aiming by hand, which must still shoot.
+        boolean aimOkForFeed = !haveTag || !AUTO_FEED_REQUIRES_AIM
+                || Math.abs(tx - AIM_OFFSET_DEG) <= AUTO_FEED_AIM_DEG;
+        boolean autoFeeding = AUTO_FEED && shotHeld && aimOkForFeed && !intakeForward && !intakeReverse;
         boolean feedCmd = intakeForward || autoFeeding;
         // The first disc of a burst waits for the settled band; the rest self-clock on the instant
         // band, so a 3-disc burst costs one recovery per disc instead of one recovery + 120 ms.
-        boolean wheelGate = burstBalls == 0 ? wheelSettled() : wheelInBandNow();
+        boolean wheelGate = feedGate();
         // Feeding is refused only while a shot is actually being taken and the wheel is off speed.
         // Loading discs with the trigger must always work, so no shot in progress = always ready.
         boolean feedReady = !FEED_REQUIRES_READY || !shotHeld || wheelGate;
@@ -819,16 +910,44 @@ public class CompetitionTeleOp extends OpMode {   // engine only: RedTeleOp / Bl
             wheelReadyMs = feedNow;   // timestamp only; the settle beep above already fired
         }
         boolean feedingNow = intakePower > 0.01;
-        if (feedingNow && !lastFeedOn) {
-            if (lastFeedEdgeMs != 0) burstGapMs = feedNow - lastFeedEdgeMs;
-            lastFeedEdgeMs = feedNow;
-            burstBalls++;
-            android.util.Log.i("SHOT_TIMING", String.format(
-                    "ball=%d press_to_ready=%d ms ready_to_ball=%d ms ball_gap=%.0f ms rpm=%.0f target=%.0f",
-                    burstBalls,
-                    (shotPressMs == 0 || wheelReadyMs == 0) ? -1 : (wheelReadyMs - shotPressMs),
-                    wheelReadyMs == 0 ? -1 : (feedNow - wheelReadyMs),
-                    burstGapMs, actualShooterRpm(), lastShooterTargetRpm));
+        if (feedingNow) {
+            if (feedOnSinceMs == 0) feedOnSinceMs = feedNow;
+            else if (!ballCounted && feedNow - feedOnSinceMs >= BALL_MIN_MS) {
+                // Debounce: a one-loop blip is gate noise, not a disc.
+                ballCounted = true;
+                if (lastFeedEdgeMs != 0) burstGapMs = feedNow - lastFeedEdgeMs;
+                lastFeedEdgeMs = feedNow;
+                burstBalls++;
+                android.util.Log.i("SHOT_TIMING", String.format(
+                        "ball=%d press_to_ready=%d ms ready_to_ball=%d ms ball_gap=%.0f ms rpm=%.0f target=%.0f",
+                        burstBalls,
+                        (shotPressMs == 0 || wheelReadyMs == 0) ? -1 : (wheelReadyMs - shotPressMs),
+                        wheelReadyMs == 0 ? -1 : (feedNow - wheelReadyMs),
+                        burstGapMs, actualShooterRpm(), lastShooterTargetRpm));
+            }
+        } else {
+            feedOnSinceMs = 0;
+            ballCounted = false;
+        }
+        // Belt-slip detector. A disc passing the flywheel always steals speed, so a feeder that has
+        // been running with no dip is not delivering: slipping belt, empty magazine, jam.
+        if (feedingNow && lastShooterTargetRpm > 0) {
+            double dip = actualShooterRpm() - lastShooterTargetRpm;
+            if (dip < -FEED_DIP_RPM) {
+                feedNoDiscSinceMs = 0;
+                noDiscLogged = false;
+            } else if (feedNoDiscSinceMs == 0) {
+                feedNoDiscSinceMs = feedNow;
+            } else if (!noDiscLogged && feedNow - feedNoDiscSinceMs > FEED_NO_DISC_MS) {
+                noDiscLogged = true;
+                android.util.Log.w("SHOT_EVENT", String.format(
+                        "FEED NO-DISC: feeder on %.0f ms, no rpm dip (belt slip, empty, or jammed) "
+                                + "rpm=%.0f target=%.0f", (double) (feedNow - feedNoDiscSinceMs),
+                        actualShooterRpm(), lastShooterTargetRpm));
+            }
+        } else {
+            feedNoDiscSinceMs = 0;
+            noDiscLogged = false;
         }
         if (!shotHeld) {
             shotPressMs = 0;
@@ -836,6 +955,8 @@ public class CompetitionTeleOp extends OpMode {   // engine only: RedTeleOp / Bl
             lastFeedEdgeMs = 0;
             burstBalls = 0;
             burstGapMs = 0;
+            feedOnSinceMs = 0;
+            ballCounted = false;
         }
         if (feedCmd && !intakeReverse && !feedReady && !feedBlockLogged) {
             feedBlockLogged = true;
@@ -872,6 +993,7 @@ public class CompetitionTeleOp extends OpMode {   // engine only: RedTeleOp / Bl
             }
         }
         setIntakePower(intakePower);
+        updateIntakeHealth(intakePower);
 
         // ---- Telemetry: shot + turret first, that is what the operator watches ----
         double wheelNow = actualShooterRpm();
@@ -884,6 +1006,10 @@ public class CompetitionTeleOp extends OpMode {   // engine only: RedTeleOp / Bl
                 : (wheelReady ? "wheel ready, turret not locked" : "spinning up"));
         telemetry.addData("burst", String.format("%d discs, last gap %.0f ms, %s", burstBalls, burstGapMs,
                 boostActive ? "BOOST" : (wheelInBandNow() ? "in band" : "recovering")));
+        telemetry.addData("wheel ctrl", "ff %.2f | err %+.0f | I %+.2f | D %+.2f | cmd %.2f | rate %+.0f",
+                ffLast, errLast, RPM_I_GAIN * rpmIntegral, -RPM_D_GAIN * rpmRate, cmdLast, rpmRate);
+        telemetry.addData("feed gate", "%s  (band %.0f..%.0f, hyst %.0f)", gate.isOpen() ? "OPEN" : "closed",
+                -SHOT_READY_RPM, SHOT_READY_OVER_RPM, FEED_GATE_HYST_RPM);
         telemetry.addData("auto shoot (pad1 back)", (AUTO_SHOOT ? "ON  " : "OFF ") + (turretLocked() ? "(turret locked)" : "(waiting for lock)"));
         telemetry.addLine("==== TURRET ====");
         telemetry.addData("turret", "%s   angle %.0f / +/-%.0f%s",
@@ -915,15 +1041,27 @@ public class CompetitionTeleOp extends OpMode {   // engine only: RedTeleOp / Bl
             telemetry.addData("TURRET CAL (pad2 X)", calPhase == 1 ? "ramping up..."
                     : String.format("timing %.2f / %.2f s", (System.nanoTime() - calStartNs) / 1e9, TURRET_CAL_SECONDS));
         }
-        telemetry.addData("field aim", String.format("%s | %d tags mapped | delta %.0f | start %.0f,%.0f",
+        telemetry.addData("field aim", String.format("%s | %d tags mapped | turret %.0f | start %.0f,%.0f",
                 fieldAim.isAnchored() ? "anchored" : "not anchored", TagMap.learnedCount(),
                 fieldAim.deltaDeg(), START_X, START_Y));
+        if (follower != null) {
+            com.pedropathing.geometry.Pose gp = follower.getPose();
+            double hb = FieldAim.bearingTo(gp, hiveAimX(), hiveAimY());
+            double rel = Math.toDegrees(wrapPi(Math.toRadians(hb) - gp.getHeading()));
+            telemetry.addData("hive", "%.0f,%.0f | bearing %.0f | %+.0f from nose%s",
+                    hiveAimX(), hiveAimY(), hb, rel, FieldMap.hiveUnverified() ? "  (point UNVERIFIED)" : "");
+            telemetry.addData("pose", "%.1f, %.1f  hdg %.0f  (pad2 X = relocalise)",
+                    gp.getX(), gp.getY(), Math.toDegrees(gp.getHeading()));
+        }
         telemetry.addData("odom ff", String.format("%.3f  (yaw %.0f deg/s)", ffPower, yawRateDeg));
         telemetry.addData("intake power", "%.2f / limit %.0f%%%s", intakePower, INTAKE_POWER * 100,
-                (intakeForward && !intakeReverse && !feedReady)
+                (feedCmd && !intakeReverse && !feedReady)
                         ? String.format("   BLOCKED: wheel %.0f vs %.0f (needs +-%.0f, held %.0f ms)",
                             actualShooterRpm(), lastShooterTargetRpm, SHOT_READY_RPM, READY_HOLD_MS)
                         : "");
+        telemetry.addData("feeder motor", "%.2f A   %s", intakeCurrentA,
+                intakeStalled ? "DEAD - commanded but no current draw"
+                        : (noDiscLogged ? "NO DISC - feeder running, wheel never dipped" : "ok"));
         telemetry.addData("intake current A", String.format("%.1f / %.1f limit%s", intakeCurrentA,
                 INTAKE_CURRENT_LIMIT_A, intakeTripped ? "  TRIPPED - release to reset" : ""));
         telemetry.addData("drivetrain", follower == null ? "MISSING" : "ok");
@@ -949,11 +1087,17 @@ public class CompetitionTeleOp extends OpMode {   // engine only: RedTeleOp / Bl
                     limelight == null ? "noconfig" : (limelight.isConnected() ? "ok" : "unreachable")));
 
             // One line per second that answers "why did/didn't it shoot".
+            android.util.Log.i("SHOT_PID", String.format(
+                    "rpm=%.0f want=%.0f V=%.1f ff=%.3f err=%+.0f int=%.0f I=%+.2f D=%+.2f rate=%+.0f "
+                            + "cmd=%.3f boost=%s gate=%s",
+                    actualShooterRpm(), lastShooterTargetRpm, batteryVoltage, ffLast, errLast,
+                    rpmIntegral, RPM_I_GAIN * rpmIntegral, -RPM_D_GAIN * rpmRate, rpmRate,
+                    cmdLast, boostActive, gate.isOpen()));
             android.util.Log.i("SHOT_TELEM", String.format(
-                    "want=%.0f now=%.0f ready=%s lock=%s tx=%.1f range=%.1f trig=%s bumper=%s auto=%s feed=%.2f feedOk=%s trip=%s V=%.1f rInteg=%.0f",
+                    "want=%.0f now=%.0f ready=%s lock=%s tx=%.1f range=%.1f trig=%s bumper=%s auto=%s feed=%.2f feedOk=%s trip=%s V=%.1f rInteg=%.0f I=%.2f A",
                     wantedRpm, actualShooterRpm(), wheelSettled(), turretLocked(), tx, range,
                     shotHeld, gamepad1.right_bumper, AUTO_SHOOT, intakePower, feedReady, intakeTripped, batteryVoltage,
-                    rpmIntegral));
+                    rpmIntegral, intakeCurrentA));
 
             // Edge events only: these are what a match log is actually read for.
             if (shotHeld != lastShotHeld) {
@@ -1154,6 +1298,12 @@ public class CompetitionTeleOp extends OpMode {   // engine only: RedTeleOp / Bl
         return FEED_ONE_SIDED
                 ? (err >= -SHOT_READY_RPM && err <= SHOT_READY_OVER_RPM)
                 : Math.abs(err) <= SHOT_READY_RPM;
+    }
+
+    /** Shared with Shot Bench, so a bench measurement is a match measurement. */
+    private boolean feedGate() {
+        return gate.update(actualShooterRpm(), lastShooterTargetRpm, rpmRate,
+                System.currentTimeMillis());
     }
 
     /** True when the turret is pointed at the hive closely enough to shoot. */
@@ -1386,10 +1536,28 @@ public class CompetitionTeleOp extends OpMode {   // engine only: RedTeleOp / Bl
         ffPower = clamp(FF_SIGN * wantRate / TURRET_RATE_DEG_PER_SEC, -FF_MAX_POWER, FF_MAX_POWER);
     }
 
-    /** Power added per rpm of error, on top of the feed-forward. */
-    public static double RPM_P_GAIN = 0.0008;
+    /**
+     * Power added per rpm of error, on top of the feed-forward.
+     * 0.0008 was measured wrong on 2026-11-29 with the four weight wheel: at the 250 rpm boost
+     * handover it commanded ~0.98 power, the flywheel kept accelerating and overshot to 3114 rpm
+     * (+435 over a 2679 target) for the first second. A heavy wheel needs a small P; the integrator
+     * is what actually holds the speed.
+     */
+    public static double RPM_P_GAIN = 0.0005;
     /** Power per rpm-second of accumulated error. Removes the standing error P alone cannot. */
-    public static double RPM_I_GAIN = 0.0012;   // was 0.0006: too slow to close a 135 rpm error
+    public static double RPM_I_GAIN = 0.0015;
+    /**
+     * Power per rpm/s of ACCELERATION, subtracted. Without it a heavy wheel cannot stop on target:
+     * the 2026-11-29 bench showed 2486 -> 3171 rpm (+492) because ff + P + I was still saturating
+     * 1.0 while the wheel climbed. D cuts power BEFORE the target instead of after it.
+     */
+    public static double RPM_D_GAIN = 0.00004;
+    /**
+     * Don't fire while the wheel is still climbing faster than this (rpm/s).
+     * 600 was measured too loose on 2026-11-29: the gate opened at 2629 rpm with the wheel rising
+     * 547 rpm/s and it went on to 2886, so the first disc of a cold burst left hot.
+     */
+    public static double FEED_MAX_RISE_RPM_S = 250;
     /** Integrator clamp, rpm-seconds. Big enough to cover a 15 % pack error, small enough to unwind. */
     public static double RPM_INTEGRAL_MAX = 1500;
     /** Kept for compatibility with older OpModes; the new law has no boost/brake phases. */
@@ -1422,14 +1590,27 @@ public class CompetitionTeleOp extends OpMode {   // engine only: RedTeleOp / Bl
         }
         if (rpm > 0) {
             double measured = Math.abs(actualShooterRpm());
+            // Filtered acceleration, needed by the boost exit, the D term and the feed gate.
+            double rawRate = lastMeasuredNs == 0 ? 0 : (measured - lastMeasuredRpm) / dtSeconds;
+            // Heavier filter (0.9): the 28 CPR encoder gives ~+-950 rpm/s of quantisation noise at
+            // 20 ms, and a fast D term chases it into a +-100 rpm ring.
+            rpmRate = rpmRate * 0.9 + Math.min(Math.max(rawRate, -4000), 4000) * 0.1;
+            lastMeasuredRpm = measured;
+            lastMeasuredNs = nowNs;
             double ff = clamp(rpm / SHOOTER_RPM_AT_FULL_POWER, 0, 1);
             double err = rpm - measured;
             // Spin-up boost. A power law has no overshoot to fear: at the target the command equals
             // the flywheel's own equilibrium, so full power until it is close is free time (from
             // cold that is most of the 1.2-1.5 s). The integrator is frozen here so the boost
             // cannot wind it up and leave a hot shot behind.
-            if (SPINUP_BOOST && err > SPINUP_BOOST_RPM) {
+            // Boost exit is on PROJECTED speed, not current speed: with four weights the wheel
+            // carries ~400 rpm past the target if power is only cut when it arrives there.
+            if (SPINUP_BOOST && err > SPINUP_BOOST_RPM
+                    && measured + rpmRate * BOOST_LEAD_S < rpm) {
                 boostActive = true;
+                ffLast = ff;
+                errLast = err;
+                cmdLast = 1.0;
                 closedLoopRpm = true;
                 applyWheelPower(1.0);
                 lastShooterPower = 10000 + Math.round(rpm / 10.0) * 10;   // for telemetry only
@@ -1441,7 +1622,11 @@ public class CompetitionTeleOp extends OpMode {   // engine only: RedTeleOp / Bl
             // 2026-11-21: "still shoots way too hot"). The integrator is what makes the wheel
             // battery-independent: it walks the command to whatever power actually produces rpm.
             rpmIntegral = clamp(rpmIntegral + err * dtSeconds, -RPM_INTEGRAL_MAX, RPM_INTEGRAL_MAX);
-            double cmd = clamp(ff + RPM_P_GAIN * err + RPM_I_GAIN * rpmIntegral, 0, 1);
+            double cmd = clamp(ff + RPM_P_GAIN * err + RPM_I_GAIN * rpmIntegral
+                    - RPM_D_GAIN * rpmRate, 0, 1);
+            ffLast = ff;
+            errLast = err;
+            cmdLast = cmd;
             closedLoopRpm = true;
             applyWheelPower(cmd);
             lastShooterPower = 10000 + Math.round(rpm / 10.0) * 10;   // for telemetry only
@@ -1457,6 +1642,11 @@ public class CompetitionTeleOp extends OpMode {   // engine only: RedTeleOp / Bl
     private boolean closedLoopRpm;
     /** True while the spin-up boost is commanding full power. */
     private boolean boostActive;
+    /** Filtered wheel acceleration, rpm/s, for the D term and the "still climbing" feed gate. */
+    private double rpmRate, lastMeasuredRpm;
+    private long lastMeasuredNs;
+    /** Last PID terms, so telemetry can show why the wheel is doing what it does. */
+    private double ffLast, errLast, cmdLast;
 
     private void applyWheelPower(double power) {
         // Only open-loop power is voltage-scaled. With rpm control the loop already corrects for
@@ -1479,6 +1669,34 @@ public class CompetitionTeleOp extends OpMode {   // engine only: RedTeleOp / Bl
         intake.setPower(power);
     }
 
+    /**
+     * The feeder has no encoder, so current is the only honest "is it doing anything" signal.
+     * A commanded motor drawing nothing is unplugged / on a dead port; one drawing a lot is jammed
+     * (the jam path below handles that separately).
+     */
+    private void updateIntakeHealth(double cmd) {
+        long now = System.currentTimeMillis();
+        if (Math.abs(cmd) < 0.5 || intakeEx == null) {
+            intakeStallSinceMs = 0;
+            intakeStalled = false;
+            return;
+        }
+        boolean drawing = intakeCurrentA > INTAKE_IDLE_CURRENT_A;
+        if (!drawing) {
+            if (intakeStallSinceMs == 0) intakeStallSinceMs = now;
+            else if (!intakeStalled && now - intakeStallSinceMs > INTAKE_DEAD_MS) {
+                intakeStalled = true;
+                android.util.Log.w("SHOT_EVENT", String.format(
+                        "INTAKE DEAD: commanded %.2f but only %.2f A drawn "
+                                + "(plug / port / no hub power - current is readable without an encoder)",
+                        cmd, intakeCurrentA));
+            }
+        } else {
+            intakeStallSinceMs = 0;
+            intakeStalled = false;
+        }
+    }
+
     /** The stronger of two analog axes, so either gamepad can drive without fighting the other. */
     private static double pick(double a, double b) {
         return Math.abs(a) >= Math.abs(b) ? a : b;
@@ -1494,6 +1712,50 @@ public class CompetitionTeleOp extends OpMode {   // engine only: RedTeleOp / Bl
 
     private static double clamp(double v, double lo, double hi) {
         return Math.max(lo, Math.min(hi, v));
+    }
+
+    // ---- field geometry ----
+
+    /** Hive aim point for this alliance, from FieldMap. */
+    private double hiveAimX() {
+        return FieldMap.hiveX(ALLIANCE == Alliance.BLUE);
+    }
+
+    private double hiveAimY() {
+        return FieldMap.hiveY(ALLIANCE == Alliance.BLUE);
+    }
+
+    /**
+     * RELOCALISE (pad 2 X): tell the robot "I am at the parking-zone start pose". Resets odometry,
+     * the turret's dead-reckoned angle and the field-aim anchor together, so all three agree again.
+     * Press it with the robot physically at the start pose and the turret parked backwards.
+     */
+    private void relocalize() {
+        if (follower != null) {
+            follower.setPose(new com.pedropathing.geometry.Pose(
+                    START_X, START_Y, Math.toRadians(START_HEADING_DEG)));
+        }
+        aim.reset();
+        aim.zeroAngle();
+        fieldAim.reset();
+        if (FIELD_AIM_SEED) fieldAim.seedAnchor(FieldMap.TURRET_HOME_DEG);
+        android.util.Log.i("AIM_EVENT", String.format(
+                "RELOCALISED pose=%.0f,%.0f,%.0f seed=%.0f", START_X, START_Y, START_HEADING_DEG,
+                FieldMap.TURRET_HOME_DEG));
+    }
+
+    /** LEARN HIVE (pad 2 Y): log the bearing this pose needs, so the hive point can be baked. */
+    private void logHiveBearing() {
+        if (follower == null) return;
+        com.pedropathing.geometry.Pose p = follower.getPose();
+        double bearing = FieldAim.bearingTo(p, hiveAimX(), hiveAimY());
+        double rel = wrapPi(Math.toRadians(bearing) - p.getHeading());
+        android.util.Log.i("AIM_EVENT", String.format(
+                "HIVE pose=%.1f,%.1f,%.0f point=%.0f,%.0f bearing=%.1f rel_to_nose=%.1f "
+                        + "range=%.1f tx=%.1f turret=%.0f",
+                p.getX(), p.getY(), Math.toDegrees(p.getHeading()), hiveAimX(), hiveAimY(),
+                bearing, Math.toDegrees(rel),
+                Math.hypot(hiveAimX() - p.getX(), hiveAimY() - p.getY()), tx, aim.angleDeg()));
     }
 
     /** Dpad trim is stored in power units; everything downstream wants rpm. */

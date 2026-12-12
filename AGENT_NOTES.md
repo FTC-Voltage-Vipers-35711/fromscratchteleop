@@ -285,3 +285,27 @@ one-button state machine = 0.8 s (62 %); RPM drop after a launch cost them 4-5 s
 velocity recovery brought it under 1 s. Exodius: 3 shots / 0.9 s, replaced a kicker with a transfer
 wheel for "instant feed". 18270: 3 discs / 1.5 s, limited by the kicker, three wheels for inertia.
 The mechanical lesson is consistent: **more flywheel inertia + a transfer wheel, not a kicker**.
+
+### Shot Bench (new diagnostic, `9 Diagnostics`)
+
+The flywheel now carries four weights, so spin-up, droop and recovery all changed and none of them
+should be guessed. `ShotBench` runs the TeleOp's exact law and measures three numbers in one press.
+
+    A          run: spin up from rest, then feed continuously with the TeleOp's one-sided gate
+    X          spin-up boost on/off - run A twice to price the boost
+    dpad up/dn bench rpm +/-100        Y not used        B abort
+    RT / LT    manual spin / manual feed
+
+Logcat (`adb logcat -s BENCH BENCH_TRACE`):
+
+    BENCH SPINUP 1230 ms boost=true rpm=2603 target=2679 V=13.1
+    BENCH RESULT burst complete: spinup=1230 ms boost=true baseline=2671 discs=6
+                 worst_droop=96 worst_off_speed=140 ms avg_gap=380 ms (~2.63 discs/s) min=2588
+
+`discs` is detected from rpm dips (`DIP_RPM` 80), not a beam sensor: each dip = one disc, so the
+depth is how much a disc steals, the width is how long the feeder is shut, and the spacing is the
+real shot interval. With four weights expect a deeper-but-wider dip than a bare wheel.
+
+How to read it: if `worst_off_speed` is small (< ~150 ms) the burst is already mechanical-throughput
+limited and nothing else needs changing. If it is large, raise `SHOT_READY_OVER_RPM` (allow a fast
+disc) or add overspeed for bursts rather than loosening the low side, which drops discs short.

@@ -1,0 +1,26 @@
+<?xml version='1.0' encoding='UTF-8' standalone='yes' ?>
+<Robot type="FirstInspires-FTC">
+    <LynxUsbDevice name="Control Hub Portal" serialNumber="(embedded)" parentModuleAddress="173">
+        <LynxModule name="Expansion Hub 3" port="3">
+            <goBILDA5202SeriesMotor name="front_left_motor" port="0" />
+            <goBILDA5202SeriesMotor name="front_right_motor" port="1" />
+            <goBILDA5202SeriesMotor name="back_left_motor" port="2" />
+            <goBILDA5202SeriesMotor name="back_right_motor" port="3" />
+            <goBILDAPinpoint name="pinpoint" port="3" bus="0" />
+            <RevColorSensorV3 name="color3" port="0" bus="2" />
+        </LynxModule>
+        <LynxModule name="Control Hub" port="173">
+            <goBILDA5202SeriesMotor name="intake_last" port="0" />
+            <goBILDA5202SeriesMotor name="intake_first" port="1" />
+            <goBILDA5202SeriesMotor name="shooter_left" port="2" />
+            <goBILDA5202SeriesMotor name="shooter_right" port="3" />
+            <Servo name="servo5" port="0" />
+            <Servo name="turret_servo_b" port="1" />
+            <Servo name="turret_servo_a" port="2" />
+            <ContinuousRotationServo name="blocker" port="3" />
+            <RevColorSensorV3 name="color2" port="0" bus="2" />
+            <RevColorSensorV3 name="color1" port="0" bus="3" />
+        </LynxModule>
+    </LynxUsbDevice>
+    <EthernetDevice name="limelight" serialNumber="EthernetOverUsb:eth0:172.29.0.29" port="-1" ipAddress="172.29.0.1" />
+</Robot>
