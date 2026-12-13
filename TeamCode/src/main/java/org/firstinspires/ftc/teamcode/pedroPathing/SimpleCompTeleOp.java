@@ -8,6 +8,7 @@ import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
 import com.qualcomm.robotcore.hardware.DcMotor;
 import com.qualcomm.robotcore.hardware.DcMotorEx;
 import com.qualcomm.robotcore.hardware.DcMotorSimple;
+import com.qualcomm.robotcore.hardware.PwmControl;
 import com.qualcomm.robotcore.hardware.Servo;
 import com.qualcomm.robotcore.util.Range;
 
@@ -17,13 +18,14 @@ import java.util.List;
  * Simple Competition TeleOp (Blue Alliance by default; see SimpleCompRedTeleOp for Red).
  *
  * Controls (Gamepad 1 drives; buttons & d-pad work on Gamepad 1 OR Gamepad 2):
- *   Left Stick          Drive / strafe
- *   Right Stick X       Rotate
+ *   Left Stick          Drive / strafe (100% snappy power, no slew)
+ *   Right Stick X       Rotate (55% turn rate)
  *   Left Trigger        Intake stage 1 only (pollen blocker CLOSED, final stage OFF)
+ *   Left Bumper         Intake reverse (both intake stages out, blocker CLOSED)
  *   Right Trigger       Auto-speed 0.9s spinup -> waits for speed + aim -> opens blocker & blasts both stages
- *   Right Bumper        Flush: blocker OPEN, shooter REVERSE, both intake stages REVERSE
+ *   Right Bumper        Full Flush: blocker OPEN, shooter REVERSE, both intake stages REVERSE
  *   D-pad Left / Right  Turn turret left / right (overrides Limelight auto-aim)
- *   D-pad Up / Down     Move flower mechanism up / down
+ *   D-pad Up / Down     Flower all the way OPEN / CLOSED (500ms, auto-opens on Init)
  *   Y (on pad 2)        Toggle Limelight auto-aim ON / OFF
  */
 @TeleOp(name = "Simple Comp TeleOp (Blue)", group = "1 Match")
@@ -33,29 +35,37 @@ public class SimpleCompTeleOp extends OpMode {
     // TUNING CONSTANTS (all easy to edit right here)
     // =========================================================================
 
+    // --- Drive (snappy 100% power, 55% turn rate, no slew) ---
+    public static double DRIVE_POWER    = 1.00;
+    public static double TURN_RATE      = 0.55;
+    public static double STICK_DEADBAND = 0.06;
+
     // --- Alliance (overridden to true in SimpleCompRedTeleOp) ---
     protected boolean isRedAlliance = false;
 
-    // --- Pollen Blocker (tuned via BlockerBench: 0.630 = OPEN, 0.310 = CLOSED) ---
-    public static double BLOCKER_OPEN   = 0.630;
-    public static double BLOCKER_CLOSED = 0.310;
+    // --- Pollen Blocker (0.630 = OPEN, 0.310 = CLOSED; relaxes PWM after 350ms when OPEN so it never buzzes) ---
+    public static double BLOCKER_OPEN      = 0.630;
+    public static double BLOCKER_CLOSED    = 0.310;
+    static final long    BLOCKER_SETTLE_MS = 350;
 
-    // --- Turret Servos (Axon CR mode: 0.50 = stop, <0.50 = left, >0.50 = right) ---
-    static final double  TURRET_STOP         = 0.50;
-    static final double  TURRET_LEFT         = 0.15;
-    static final double  TURRET_RIGHT        = 0.85;
-    static final boolean TURRET_MIRROR_RIGHT = false; // flip true if the 2 turret servos fight
+    // --- Turret Servos (Positional mode, slow & smooth; NEVER moves by itself on Init/Start) ---
+    public static double  TURRET_HOME         = 0.500;
+    public static double  TURRET_MIN          = 0.000;
+    public static double  TURRET_MAX          = 1.000;
+    public static double  TURRET_SPEED        = 0.12;  // slow, smooth manual turn (units/sec)
+    public static boolean TURRET_MIRROR_RIGHT = false; // flip true if the 2 turret servos fight
 
-    // --- Flower Servo (live-updated by FlowerBench) ---
-    public static double FLOWER_STOP = 0.50;
-    public static double FLOWER_UP   = 0.90;
-    public static double FLOWER_DOWN = 0.10;
+    // --- Flower Servo (CR mode: 0.50 = stop; runs for FLOWER_MOVE_MS then stops) ---
+    public static double FLOWER_STOP    = 0.50;
+    public static double FLOWER_UP      = 0.00; // OPEN  (runs on Init + D-pad UP)
+    public static double FLOWER_DOWN    = 1.00; // CLOSED (runs on D-pad DOWN)
+    public static long   FLOWER_MOVE_MS = 500;  // half a second all the way up/down
 
-    // --- Intake Powers (final stage flipped) ---
+    // --- Intake Powers (final stage aligned with first stage) ---
     static final double INTAKE_FIRST_IN   = -1.0;
-    static final double INTAKE_SECOND_IN  = -1.0;
+    static final double INTAKE_SECOND_IN  =  1.0;
     static final double INTAKE_FIRST_OUT  =  1.0;
-    static final double INTAKE_SECOND_OUT =  1.0;
+    static final double INTAKE_SECOND_OUT = -1.0;
 
     // Holds blocker closed & intake off until shooter RPM + turret aim are ready (0.9s spinup law)
     public static boolean WAIT_FOR_READY_TO_FEED = true;
@@ -85,17 +95,26 @@ public class SimpleCompTeleOp extends OpMode {
     static final double MAX_RISE_RPM_S = 800.0;
     static final long   READY_HOLD_MS  = 120;
 
-    // --- Limelight Hive Tracking & Auto-Aim ---
-    static final int    LIMELIGHT_PIPELINE = 1;
-    static final int[]  BLUE_HIVE_TAGS     = {38, 39, 40, 41, 42, 43, 44, 45};
-    static final int[]  RED_HIVE_TAGS      = {30, 31, 32, 33, 34, 35, 36, 37};
-    static final double AIM_DIR            = -1.0;  // flip sign if turret turns away from tag
-    static final double AIM_KP             = 0.025;
-    static final double AIM_MAX_POWER      = 0.25;
-    static final double AIM_DEADBAND_DEG   = 2.5;
-    static final double AIM_OFFSET_DEG     = 0.0;
-    static final double SHOOT_AIM_DEG      = 6.0;   // turret must be within this angle to shoot
-    static final long   TAG_STALE_MS       = 150;
+    // --- Limelight Hive Tracking & Old-Robot PD + Slew + Stall-Guard Aiming ---
+    static final int     LIMELIGHT_PIPELINE = 1;
+    static final int[]   BLUE_HIVE_TAGS     = {38, 39, 40, 41, 42, 43, 44, 45};
+    static final int[]   RED_HIVE_TAGS      = {30, 31, 32, 33, 34, 35, 36, 37};
+    static final boolean LOCK_ANY_TAG       = true;   // fallback to any tag if no alliance tag for 1s
+    static final long    ANY_FALLBACK_MS    = 1000;
+    static final double  AIM_DIR            = -1.0;   // flip sign if turret turns away from tag
+    static final double  AIM_KP             = 0.008;  // proportional speed per deg
+    static final double  AIM_KD             = 0.0025; // damped derivative (prevents overshoot)
+    static final double  AIM_DERIV_FILTER   = 0.6;
+    static final double  AIM_MAX_SPEED      = 0.12;   // slow, smooth max speed (units/sec)
+    static final double  AIM_SLEW_PER_SEC   = 0.60;   // smooth ramp (no sudden steps/slams)
+    static final double  AIM_DEADBAND_DEG   = 2.5;
+    static final double  SHOT_HOLD_DEG      = 6.0;    // freeze aim inside this band while shooting
+    static final double  AIM_OFFSET_DEG     = 0.0;
+    static final double  SHOOT_AIM_DEG      = 6.0;    // turret must be within this angle to shoot
+    static final long    TAG_STALE_MS       = 150;
+    static final long    STALL_MS           = 600;    // back off if error doesn't improve for 600ms
+    static final double  STALL_IMPROVE_DEG  = 1.0;
+    static final long    STALL_BACKOFF_MS   = 400;
 
     // =========================================================================
     // HARDWARE
@@ -113,15 +132,28 @@ public class SimpleCompTeleOp extends OpMode {
     // =========================================================================
     // STATE
     // =========================================================================
-    private boolean autoAimEnabled = true;
+    private boolean autoAimEnabled = true; // slowly tracks AprilTags once seen (pad2 Y toggles)
     private boolean prevPad2Y = false;
 
-    // Limelight tracking state
+    // Flower timed open/close state (no blocking sleep!)
+    private double flowerCmd = FLOWER_STOP;
+    private long flowerStopMs = 0;
+    private boolean flowerMoving = false;
+    private String flowerState = "OPEN";
+    private boolean prevDpadUp = false;
+    private boolean prevDpadDown = false;
+
+    // Limelight & turret positional state (with old-robot PD + slew + stall guard)
+    private double turretPos = TURRET_HOME;
+    private boolean turretArmed = false; // stays completely still until you press D-pad L/R or Limelight sees a tag
     private boolean haveTag = false;
     private int tagCount = 0;
     private double targetTx = 0;
     private double targetTa = 0;
     private long lastTagSeenMs = 0;
+    private long lastAllianceSeenMs = 0;
+    private double aimLastErr = 0, aimDeriv = 0, aimOut = 0, aimBestErr = 0;
+    private long aimLastImproveMs = 0, aimStallUntilMs = 0;
     private String turretStatus = "IDLE";
 
     // Shooter 0.9s spinup + feed gate state
@@ -136,6 +168,11 @@ public class SimpleCompTeleOp extends OpMode {
 
     private boolean encoderWorking = true;
     private long zeroRpmSinceMs = 0;
+
+    // Blocker settle timer (cuts PWM once OPEN settles so servo stops buzzing)
+    private double lastBlockerTarget = Double.NaN;
+    private long blockerMoveStartMs = 0;
+    private boolean blockerRelaxed = false;
 
     @Override
     public void init() {
@@ -179,8 +216,8 @@ public class SimpleCompTeleOp extends OpMode {
 
         // Servos (exact same Servo.setPosition style as your working code)
         intakeBlocker    = getServo("intakeBlocker",    "blocker");
-        turretServoLeft  = getServo("turretServoLeft",  "turret_servo_a");
-        turretServoRight = getServo("turretServoRight", "turret_servo_b");
+        turretServoLeft  = getAxonServo("turretServoLeft",  "turret_servo_a");
+        turretServoRight = getAxonServo("turretServoRight", "turret_servo_b");
         flowerServo      = getServo("flowerServo",      "servo5");
 
         // Limelight (won't crash if unplugged)
@@ -193,8 +230,23 @@ public class SimpleCompTeleOp extends OpMode {
             limelight = null;
         }
 
+        // On Init: do NOT move turret! Only run flower UP for 0.5s (OPEN)
+        turretPos = TURRET_HOME;
+        turretArmed = false;
+        startFlowerMove(FLOWER_UP, "OPENING", System.currentTimeMillis());
+
         telemetry.addLine((isRedAlliance ? "RED" : "BLUE") + " Simple Comp TeleOp Ready");
         telemetry.addData("Limelight", limelight != null ? "OK" : "NOT FOUND");
+        telemetry.update();
+    }
+
+    @Override
+    public void init_loop() {
+        updateFlowerTimer(System.currentTimeMillis());
+        telemetry.addData("Flower", "%s (cmd=%.2f up=%b dn=%b)",
+                flowerState, flowerCmd,
+                gamepad1.dpad_up || gamepad2.dpad_up,
+                gamepad1.dpad_down || gamepad2.dpad_down);
         telemetry.update();
     }
 
@@ -213,25 +265,30 @@ public class SimpleCompTeleOp extends OpMode {
 
         updateDrive();
         updateLimelight(nowMs);
-        updateTurret(nowMs);
-        updateFlower();
+        updateTurret(dt, nowMs);
+        updateFlower(nowMs);
         updateShooterAndIntake(dt, nowMs);
 
+        telemetry.addData("Flower", "%s (cmd=%.2f up=%b dn=%b)",
+                flowerState, flowerCmd,
+                gamepad1.dpad_up || gamepad2.dpad_up,
+                gamepad1.dpad_down || gamepad2.dpad_down);
         telemetry.update();
     }
 
     @Override
     public void stop() {
+        if (flowerServo != null) flowerServo.setPosition(FLOWER_STOP);
         if (limelight != null) limelight.stop();
     }
 
     // =========================================================================
-    // 1. DRIVING (gamepad1 sticks)
+    // 1. DRIVING (gamepad1 sticks — snappy 100% power, 55% turn rate)
     // =========================================================================
     private void updateDrive() {
-        double forward = -gamepad1.left_stick_y;
-        double right   =  gamepad1.left_stick_x;
-        double rotate  =  gamepad1.right_stick_x / 4.0;
+        double forward = -dead(gamepad1.left_stick_y);
+        double right   =  dead(gamepad1.left_stick_x);
+        double rotate  =  dead(gamepad1.right_stick_x) * TURN_RATE;
 
         double fl = forward + right + rotate;
         double fr = forward - right - rotate;
@@ -240,11 +297,16 @@ public class SimpleCompTeleOp extends OpMode {
 
         double max = Math.max(1.0, Math.max(Math.abs(fl), Math.abs(fr)));
         max = Math.max(max, Math.max(Math.abs(bl), Math.abs(br)));
+        double scale = DRIVE_POWER / max;
 
-        if (frontLeft  != null) frontLeft.setPower(fl / max);
-        if (frontRight != null) frontRight.setPower(fr / max);
-        if (backLeft   != null) backLeft.setPower(bl / max);
-        if (backRight  != null) backRight.setPower(br / max);
+        if (frontLeft  != null) frontLeft.setPower(fl * scale);
+        if (frontRight != null) frontRight.setPower(fr * scale);
+        if (backLeft   != null) backLeft.setPower(bl * scale);
+        if (backRight  != null) backRight.setPower(br * scale);
+    }
+
+    private double dead(double value) {
+        return Math.abs(value) < STICK_DEADBAND ? 0.0 : value;
     }
 
     // =========================================================================
@@ -287,7 +349,24 @@ public class SimpleCompTeleOp extends OpMode {
             targetTa = sumTa / count;
             tagCount = count;
             lastTagSeenMs = nowMs;
+            lastAllianceSeenMs = nowMs;
             haveTag = true;
+        } else if (LOCK_ANY_TAG && (lastAllianceSeenMs == 0 || (nowMs - lastAllianceSeenMs) > ANY_FALLBACK_MS)) {
+            // Fallback to biggest visible AprilTag (from old CompetitionTeleOp)
+            LLResultTypes.FiducialResult best = null;
+            for (LLResultTypes.FiducialResult tag : tags) {
+                if (best == null || tag.getTargetArea() > best.getTargetArea()) best = tag;
+            }
+            if (best != null) {
+                targetTx = best.getTargetXDegrees();
+                targetTa = best.getTargetArea();
+                tagCount = 1;
+                lastTagSeenMs = nowMs;
+                haveTag = true;
+            } else {
+                haveTag = false;
+                tagCount = 0;
+            }
         } else {
             haveTag = false;
             tagCount = 0;
@@ -295,72 +374,136 @@ public class SimpleCompTeleOp extends OpMode {
     }
 
     // =========================================================================
-    // 3. TURRET (d-pad left/right manual override, otherwise Limelight auto-aim)
+    // 3. TURRET (Old-robot PD + slew + stall guard adapted to positional turret)
     // =========================================================================
-    private void updateTurret(long nowMs) {
-        boolean dLeft  = gamepad1.dpad_left  || gamepad2.dpad_left;
-        boolean dRight = gamepad1.dpad_right || gamepad2.dpad_right;
+    private void updateTurret(double dt, long nowMs) {
+        boolean dLeft    = gamepad1.dpad_left  || gamepad2.dpad_left;
+        boolean dRight   = gamepad1.dpad_right || gamepad2.dpad_right;
+        boolean shooting = gamepad1.right_trigger > 0.1 || gamepad2.right_trigger > 0.1;
         boolean freshTag = haveTag && (nowMs - lastTagSeenMs) < TAG_STALE_MS;
 
-        double leftPos = TURRET_STOP;
+        double targetSpeed = 0.0;
 
         if (dLeft) {
-            leftPos = TURRET_LEFT;
+            turretArmed = true;
+            targetSpeed = TURRET_SPEED; // slow smooth LEFT
+            aimDeriv = 0;
             turretStatus = "MANUAL LEFT";
         } else if (dRight) {
-            leftPos = TURRET_RIGHT;
+            turretArmed = true;
+            targetSpeed = -TURRET_SPEED; // slow smooth RIGHT
+            aimDeriv = 0;
             turretStatus = "MANUAL RIGHT";
         } else if (autoAimEnabled && freshTag) {
+            turretArmed = true;
             double err = targetTx - AIM_OFFSET_DEG;
-            if (Math.abs(err) <= AIM_DEADBAND_DEG) {
-                leftPos = TURRET_STOP;
+            double band = shooting ? SHOT_HOLD_DEG : AIM_DEADBAND_DEG;
+
+            if (Math.abs(err) <= band) {
+                aimLastErr = err;
+                aimDeriv = 0;
+                targetSpeed = 0.0;
                 turretStatus = "LOCKED";
+            } else if (aimStallUntilMs != 0 && nowMs < aimStallUntilMs) {
+                targetSpeed = 0.0;
+                turretStatus = "STALL BACKOFF";
             } else {
-                double turnPower = Range.clip(AIM_DIR * AIM_KP * err, -AIM_MAX_POWER, AIM_MAX_POWER);
-                leftPos = 0.50 + 0.50 * turnPower;
-                turretStatus = "TRACKING";
+                // Stall guard (from old TurretAim)
+                if (Math.abs(err) < Math.abs(aimBestErr) - STALL_IMPROVE_DEG
+                        || Math.signum(err) != Math.signum(aimBestErr)) {
+                    aimBestErr = err;
+                    aimLastImproveMs = nowMs;
+                } else if (aimLastImproveMs != 0 && (nowMs - aimLastImproveMs) > STALL_MS) {
+                    aimStallUntilMs = nowMs + STALL_BACKOFF_MS;
+                    aimLastImproveMs = nowMs;
+                    aimBestErr = err;
+                    aimDeriv = 0;
+                    targetSpeed = 0.0;
+                    turretStatus = "STALL BACKOFF";
+                }
+
+                if (nowMs >= aimStallUntilMs) {
+                    double rawDeriv = (err - aimLastErr) / dt;
+                    aimDeriv = AIM_DERIV_FILTER * aimDeriv + (1.0 - AIM_DERIV_FILTER) * rawDeriv;
+                    aimLastErr = err;
+                    targetSpeed = Range.clip(AIM_DIR * (AIM_KP * err + AIM_KD * aimDeriv),
+                            -AIM_MAX_SPEED, AIM_MAX_SPEED);
+                    turretStatus = "TRACKING";
+                }
             }
         } else {
-            leftPos = TURRET_STOP;
-            turretStatus = autoAimEnabled ? "NO TAG" : "AUTO-AIM OFF";
+            aimDeriv = 0;
+            turretStatus = turretArmed ? "HOLD" : "IDLE";
         }
 
-        double rightPos = TURRET_MIRROR_RIGHT ? (1.0 - leftPos) : leftPos;
-        if (turretServoLeft  != null) turretServoLeft.setPosition(leftPos);
+        // Smooth slew on velocity so turret never jerks
+        double maxDelta = AIM_SLEW_PER_SEC * dt;
+        aimOut += Range.clip(targetSpeed - aimOut, -maxDelta, maxDelta);
+
+        if (turretArmed) {
+            turretPos = Range.clip(turretPos + aimOut * dt, TURRET_MIN, TURRET_MAX);
+            writeTurret(turretPos);
+        }
+    }
+
+    private void writeTurret(double pos) {
+        double rightPos = TURRET_MIRROR_RIGHT ? (1.0 - pos) : pos;
+        if (turretServoLeft  != null) turretServoLeft.setPosition(pos);
         if (turretServoRight != null) turretServoRight.setPosition(rightPos);
     }
 
     // =========================================================================
-    // 4. FLOWER MECHANISM (d-pad up / down on either gamepad)
+    // 4. FLOWER MECHANISM (D-pad UP = all the way OPEN, D-pad DOWN = all the way CLOSED)
     // =========================================================================
-    private void updateFlower() {
+    private void updateFlower(long nowMs) {
         boolean up   = gamepad1.dpad_up   || gamepad2.dpad_up;
         boolean down = gamepad1.dpad_down || gamepad2.dpad_down;
 
-        double pos = FLOWER_STOP;
         if (up) {
-            pos = FLOWER_UP;
+            startFlowerMove(FLOWER_UP, "OPENING", nowMs);
         } else if (down) {
-            pos = FLOWER_DOWN;
+            startFlowerMove(FLOWER_DOWN, "CLOSING", nowMs);
         }
+        prevDpadUp   = up;
+        prevDpadDown = down;
 
-        if (flowerServo != null) flowerServo.setPosition(pos);
+        updateFlowerTimer(nowMs);
+    }
+
+    private void startFlowerMove(double cmd, String movingLabel, long nowMs) {
+        flowerCmd = cmd;
+        flowerStopMs = nowMs + FLOWER_MOVE_MS;
+        flowerMoving = true;
+        flowerState = movingLabel;
+        if (flowerServo != null) flowerServo.setPosition(flowerCmd);
+    }
+
+    private void updateFlowerTimer(long nowMs) {
+        if (flowerMoving) {
+            if (nowMs >= flowerStopMs) {
+                flowerMoving = false;
+                flowerState = (flowerCmd == FLOWER_UP) ? "OPEN" : "CLOSED";
+                flowerCmd = FLOWER_STOP;
+            }
+            if (flowerServo != null) flowerServo.setPosition(flowerCmd);
+        }
     }
 
     // =========================================================================
     // 5. SHOOTER, INTAKE, AND POLLEN BLOCKER
     // =========================================================================
     private void updateShooterAndIntake(double dt, long nowMs) {
-        boolean flush  = gamepad1.right_bumper || gamepad2.right_bumper;
-        boolean shoot  = gamepad1.right_trigger > 0.1 || gamepad2.right_trigger > 0.1;
-        boolean intake = gamepad1.left_trigger  > 0.1 || gamepad2.left_trigger  > 0.1;
+        boolean flush         = gamepad1.right_bumper || gamepad2.right_bumper;
+        boolean shoot         = gamepad1.right_trigger > 0.1 || gamepad2.right_trigger > 0.1;
+        boolean intakeReverse = gamepad1.left_bumper  || gamepad2.left_bumper;
+        boolean intake        = gamepad1.left_trigger  > 0.1 || gamepad2.left_trigger  > 0.1;
 
         double wheelRpm = getFlywheelRpm();
         double targetRpm = getAutoTargetRpm(nowMs);
 
         if (flush) {
             // RIGHT BUMPER: open blocker, reverse shooter, reverse ALL intake stages
-            setBlocker(BLOCKER_OPEN);
+            setBlocker(BLOCKER_OPEN, nowMs);
             setShooterPower(SHOOTER_REVERSE_POWER);
             setIntake(INTAKE_FIRST_OUT, INTAKE_SECOND_OUT);
             resetShooterState();
@@ -376,18 +519,26 @@ public class SimpleCompTeleOp extends OpMode {
             boolean turretReady = !WAIT_FOR_READY_TO_FEED || isTurretLinedUp(nowMs);
 
             if (speedReady && turretReady) {
-                setBlocker(BLOCKER_OPEN);
+                setBlocker(BLOCKER_OPEN, nowMs);
                 setIntake(INTAKE_FIRST_IN, INTAKE_SECOND_IN);
                 telemetry.addData("Mode", "SHOOTING (blasting!)");
             } else {
-                setBlocker(BLOCKER_CLOSED);
+                setBlocker(BLOCKER_CLOSED, nowMs);
                 setIntake(0, 0);
                 telemetry.addData("Mode", "SPINNING UP" + (boostActive ? " [BOOST]" : ""));
             }
 
+        } else if (intakeReverse) {
+            // LEFT BUMPER: blocker OPEN, reverse both intake stages, shooter off
+            setBlocker(BLOCKER_OPEN, nowMs);
+            setShooterPower(0);
+            setIntake(INTAKE_FIRST_OUT, INTAKE_SECOND_OUT);
+            resetShooterState();
+            telemetry.addData("Mode", "INTAKE REVERSE (blocker open, both stages out)");
+
         } else if (intake) {
             // LEFT TRIGGER: blocker closed, first stage runs, final stage stays stopped
-            setBlocker(BLOCKER_CLOSED);
+            setBlocker(BLOCKER_CLOSED, nowMs);
             setShooterPower(0);
             setIntake(INTAKE_FIRST_IN, 0);
             resetShooterState();
@@ -395,7 +546,7 @@ public class SimpleCompTeleOp extends OpMode {
 
         } else {
             // IDLE: everything off, blocker closed
-            setBlocker(BLOCKER_CLOSED);
+            setBlocker(BLOCKER_CLOSED, nowMs);
             setShooterPower(0);
             setIntake(0, 0);
             resetShooterState();
@@ -517,8 +668,25 @@ public class SimpleCompTeleOp extends OpMode {
         if (intakeFinal != null) intakeFinal.setPower(finalPower);
     }
 
-    private void setBlocker(double pos) {
-        if (intakeBlocker != null) intakeBlocker.setPosition(pos);
+    private void setBlocker(double pos, long nowMs) {
+        if (intakeBlocker == null) return;
+        // Only send a new command when target changes
+        if (Double.isNaN(lastBlockerTarget) || Math.abs(pos - lastBlockerTarget) > 1e-4) {
+            lastBlockerTarget = pos;
+            blockerMoveStartMs = nowMs;
+            blockerRelaxed = false;
+            if (intakeBlocker instanceof PwmControl) {
+                try { ((PwmControl) intakeBlocker).setPwmEnable(); } catch (Exception ignored) { }
+            }
+            intakeBlocker.setPosition(pos);
+        } else if (!blockerRelaxed && Math.abs(pos - BLOCKER_OPEN) < 1e-4
+                && (nowMs - blockerMoveStartMs) >= BLOCKER_SETTLE_MS) {
+            // Once OPEN has settled, relax PWM on this single servo port so it stops buzzing!
+            blockerRelaxed = true;
+            if (intakeBlocker instanceof PwmControl) {
+                try { ((PwmControl) intakeBlocker).setPwmDisable(); } catch (Exception ignored) { }
+            }
+        }
     }
 
     private DcMotor getMotor(String primary, String fallback) {
@@ -543,5 +711,14 @@ public class SimpleCompTeleOp extends OpMode {
             try { return hardwareMap.get(Servo.class, fallback); }
             catch (Exception e2) { return null; }
         }
+    }
+
+    private Servo getAxonServo(String primary, String fallback) {
+        Servo s = getServo(primary, fallback);
+        if (s instanceof PwmControl) {
+            try { ((PwmControl) s).setPwmRange(new PwmControl.PwmRange(500, 2500)); }
+            catch (Exception ignored) { }
+        }
+        return s;
     }
 }

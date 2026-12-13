@@ -1,151 +1,93 @@
 package org.firstinspires.ftc.teamcode.pedroPathing;
 
-import android.util.Log;
-
 import com.qualcomm.robotcore.eventloop.opmode.OpMode;
 import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
 import com.qualcomm.robotcore.hardware.Servo;
-import com.qualcomm.robotcore.util.Range;
-
-import java.io.File;
-import java.io.FileWriter;
-import java.io.PrintWriter;
-import java.util.Locale;
 
 /**
- * Simple Flower Bench ("flowerServo").
+ * Timed Flower Bench — tests full UP (OPEN) and full DOWN (CLOSED) using FLOWER_MOVE_MS (default 500ms).
  *
- * Starts fresh at 0.000 on init (ignores all old saved values).
+ * On Init: automatically runs UP for 500ms -> OPEN.
  *
  * Controls (Gamepad 1 OR Gamepad 2):
- *   D-pad UP / DOWN     Slowly move +0.01 / -0.01
- *   D-pad RIGHT / LEFT  Fine nudge  +0.002 / -0.002
- *   RB (Right Bumper)   Save current position as UP (Pos 1)
- *   LB (Left Bumper)    Save current position as DOWN (Pos 2)
- *   A                   Test jump to saved UP (only after saving)
- *   B                   Test jump to saved DOWN (only after saving)
+ *   D-pad UP            Run all the way UP (OPEN) for FLOWER_MOVE_MS, then stop
+ *   D-pad DOWN          Run all the way DOWN (CLOSED) for FLOWER_MOVE_MS, then stop
+ *   D-pad RIGHT / LEFT  Adjust FLOWER_MOVE_MS by +50 ms / -50 ms (updates SimpleCompTeleOp live!)
  */
 @TeleOp(name = "Flower Bench", group = "9 Diagnostics")
 public class FlowerBench extends OpMode {
 
-    static final double STEP_SLOW = 0.01;
-    static final double STEP_FINE = 0.002;
-    static final long   REPEAT_MS = 150;
-    static final String SAVE_PATH = "/sdcard/FIRST/flower_positions.txt";
+    private Servo flowerServo;
 
-    private Servo flower;
-    private double pos = 0.0;
-    private double savedUp = -1;
-    private double savedDown = -1;
+    private double flowerCmd = SimpleCompTeleOp.FLOWER_STOP;
+    private long flowerStopMs = 0;
+    private boolean flowerMoving = false;
+    private String flowerState = "OPEN";
 
-    private long lastStepMs = 0;
-    private boolean prevA, prevB, prevLB, prevRB;
-    private String status = "At 0.000 — use D-pad to move slowly";
+    private boolean prevUp, prevDown, prevLeft, prevRight;
 
     @Override
     public void init() {
-        flower = getServo("flowerServo", "flower_mech", "servo5");
-        pos = 0.0;
-        savedUp = -1;
-        savedDown = -1;
+        flowerServo = hardwareMap.servo.get("flowerServo");
+        startMove(SimpleCompTeleOp.FLOWER_UP, "OPENING", System.currentTimeMillis());
+    }
 
-        if (flower != null) {
-            flower.setPosition(0.0);
-        }
-
-        telemetry.addData("Flower Servo", flower != null ? "OK (set to 0.000)" : "NOT FOUND");
-        telemetry.addLine("U/D=+-0.01  L/R=+-0.002  RB=save UP  LB=save DOWN  A/B=test");
+    @Override
+    public void init_loop() {
+        updateTimer(System.currentTimeMillis());
+        telemetry.addData("Flower", flowerState);
+        telemetry.addData("Move Time", SimpleCompTeleOp.FLOWER_MOVE_MS + " ms");
         telemetry.update();
     }
 
     @Override
     public void loop() {
-        long now = System.currentTimeMillis();
+        long nowMs = System.currentTimeMillis();
 
         boolean up    = gamepad1.dpad_up    || gamepad2.dpad_up;
         boolean down  = gamepad1.dpad_down  || gamepad2.dpad_down;
         boolean left  = gamepad1.dpad_left  || gamepad2.dpad_left;
         boolean right = gamepad1.dpad_right || gamepad2.dpad_right;
-        boolean a     = gamepad1.a          || gamepad2.a;
-        boolean b     = gamepad1.b          || gamepad2.b;
-        boolean rb    = gamepad1.right_bumper || gamepad2.right_bumper;
-        boolean lb    = gamepad1.left_bumper  || gamepad2.left_bumper;
 
-        // Slowly move with D-pad
-        if ((up || down || left || right) && (now - lastStepMs >= REPEAT_MS)) {
-            lastStepMs = now;
-            if (up)    pos += STEP_SLOW;
-            if (down)  pos -= STEP_SLOW;
-            if (right) pos += STEP_FINE;
-            if (left)  pos -= STEP_FINE;
-            pos = Range.clip(pos, 0.0, 1.0);
-            status = String.format(Locale.US, "POS = %.3f", pos);
-        }
+        if (up)                  startMove(SimpleCompTeleOp.FLOWER_UP,   "OPENING", nowMs);
+        else if (down)           startMove(SimpleCompTeleOp.FLOWER_DOWN, "CLOSING", nowMs);
+        if (right && !prevRight) SimpleCompTeleOp.FLOWER_MOVE_MS += 50;
+        if (left && !prevLeft)   SimpleCompTeleOp.FLOWER_MOVE_MS = Math.max(100, SimpleCompTeleOp.FLOWER_MOVE_MS - 50);
 
-        // Save UP (RB) / Save DOWN (LB)
-        if (rb && !prevRB) {
-            savedUp = pos;
-            SimpleCompTeleOp.FLOWER_UP = pos;
-            saveToFile();
-            gamepad1.rumble(120);
-            status = String.format(Locale.US, "SAVED UP = %.3f", pos);
-        }
-        if (lb && !prevLB) {
-            savedDown = pos;
-            SimpleCompTeleOp.FLOWER_DOWN = pos;
-            saveToFile();
-            gamepad1.rumble(120);
-            status = String.format(Locale.US, "SAVED DOWN = %.3f", pos);
-        }
+        prevUp    = up;
+        prevDown  = down;
+        prevLeft  = left;
+        prevRight = right;
 
-        // Test jump only if saved this session
-        if (a && !prevA && savedUp >= 0) {
-            pos = savedUp;
-            status = String.format(Locale.US, "JUMP -> UP (%.3f)", pos);
-        }
-        if (b && !prevB && savedDown >= 0) {
-            pos = savedDown;
-            status = String.format(Locale.US, "JUMP -> DOWN (%.3f)", pos);
-        }
+        updateTimer(nowMs);
 
-        prevA = a;
-        prevB = b;
-        prevRB = rb;
-        prevLB = lb;
-
-        if (flower != null) {
-            flower.setPosition(pos);
-        }
-
-        telemetry.addData("Live Position", "%.3f", pos);
-        telemetry.addData("Saved UP (RB / A)", savedUp >= 0 ? String.format(Locale.US, "%.3f", savedUp) : "not saved yet");
-        telemetry.addData("Saved DOWN (LB / B)", savedDown >= 0 ? String.format(Locale.US, "%.3f", savedDown) : "not saved yet");
-        telemetry.addData("Status", status);
-        telemetry.addLine("U/D=+-0.01 | L/R=+-0.002 | RB=save UP | LB=save DOWN");
+        telemetry.addData("Flower", "%s (cmd=%.2f up=%b dn=%b)", flowerState, flowerCmd, up, down);
+        telemetry.addData("Move Time (L/R +-50ms)", SimpleCompTeleOp.FLOWER_MOVE_MS + " ms");
+        telemetry.addLine("D-pad UP = OPEN | D-pad DOWN = CLOSED");
         telemetry.update();
     }
 
-    private void saveToFile() {
-        String line = String.format(Locale.US, "FLOWER_UP = %.3f\nFLOWER_DOWN = %.3f\n",
-                savedUp, savedDown);
-        Log.i("FLOWER_BENCH", line.replace("\n", "  "));
-        try {
-            File file = new File(SAVE_PATH);
-            File parent = file.getParentFile();
-            if (parent != null && !parent.exists()) parent.mkdirs();
-            try (PrintWriter out = new PrintWriter(new FileWriter(file, false))) {
-                out.print(line);
-            }
-        } catch (Exception e) {
-            Log.e("FLOWER_BENCH", "Save failed", e);
-        }
+    @Override
+    public void stop() {
+        if (flowerServo != null) flowerServo.setPosition(SimpleCompTeleOp.FLOWER_STOP);
     }
 
-    private Servo getServo(String... names) {
-        for (String name : names) {
-            try { return hardwareMap.get(Servo.class, name); }
-            catch (Exception ignored) { }
+    private void startMove(double cmd, String label, long nowMs) {
+        flowerCmd = cmd;
+        flowerStopMs = nowMs + SimpleCompTeleOp.FLOWER_MOVE_MS;
+        flowerMoving = true;
+        flowerState = label;
+        if (flowerServo != null) flowerServo.setPosition(flowerCmd);
+    }
+
+    private void updateTimer(long nowMs) {
+        if (flowerMoving) {
+            if (nowMs >= flowerStopMs) {
+                flowerMoving = false;
+                flowerState = (flowerCmd == SimpleCompTeleOp.FLOWER_UP) ? "OPEN" : "CLOSED";
+                flowerCmd = SimpleCompTeleOp.FLOWER_STOP;
+            }
+            if (flowerServo != null) flowerServo.setPosition(flowerCmd);
         }
-        return null;
     }
 }

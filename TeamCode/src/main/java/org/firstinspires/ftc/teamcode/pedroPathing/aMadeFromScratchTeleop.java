@@ -7,7 +7,7 @@ import com.qualcomm.robotcore.hardware.HardwareMap;
 import com.qualcomm.robotcore.util.Range;
 import com.qualcomm.robotcore.hardware.Servo;
 @TeleOp(name = "Shoot & Intake Test", group = "Main")
-public class IntakeShootTest extends OpMode {
+public class aMadeFromScratchTeleop extends OpMode {
     Robot robot = new Robot();
 
     @Override
