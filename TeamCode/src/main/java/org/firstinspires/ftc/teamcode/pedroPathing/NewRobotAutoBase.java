@@ -142,8 +142,8 @@ public abstract class NewRobotAutoBase extends OpMode {
     static final double INTAKE_FIRST_OUT       =  1.0;
     static final double INTAKE_SECOND_OUT      = -1.0;
     static final double SHOOTER_REVERSE_POWER  = -0.60;
-    public static double SHOOT_FEED_SCALE      = 1.00;
-    public static double SHOOT_FINAL_STAGE_PWR = 1.00;
+    public static double SHOOT_FEED_SCALE      = 0.60;
+    public static double SHOOT_FINAL_STAGE_PWR = 0.60;
 
     // --- Shooter (identical 0.9s bang-bang + 12V FF + PID law from SimpleCompTeleOp) ---
     public static double DEFAULT_SHOOT_RPM         = 2200.0;

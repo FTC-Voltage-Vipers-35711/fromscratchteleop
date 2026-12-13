@@ -82,8 +82,8 @@ public class SimpleCompTeleOp extends OpMode {
     static final double INTAKE_SECOND_IN        =  1.0;
     static final double INTAKE_FIRST_OUT        =  1.0;
     static final double INTAKE_SECOND_OUT       = -1.0;
-    public static double SHOOT_FEED_SCALE       = 0.80; // stage 1 power during shooting
-    public static double SHOOT_FINAL_STAGE_PWR  = 0.90; // final stage 90% during shooting
+    public static double SHOOT_FEED_SCALE       = 0.60; // stage 1 at 60% during shooting for flywheel recovery
+    public static double SHOOT_FINAL_STAGE_PWR  = 0.60; // final stage at 60% during shooting for flywheel recovery
 
     // Holds blocker closed & intake off until shooter RPM + turret aim are ready (0.9s spinup law)
     public static boolean WAIT_FOR_READY_TO_FEED = true;
