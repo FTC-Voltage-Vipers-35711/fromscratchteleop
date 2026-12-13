@@ -40,7 +40,7 @@ public abstract class NewRobotAutoBase extends OpMode {
     // =========================================================================
     // STEP SEQUENCER API
     // =========================================================================
-    protected enum StepType { DRIVE, SHOOT, FLOWER_DOWN, FLOWER_UP, WAIT }
+    protected enum StepType { DRIVE, SHOOT, WAIT_TAG_AND_SHOOT, FLOWER_DOWN, FLOWER_UP, WAIT }
 
     protected static final class Step {
         final StepType type;
@@ -48,11 +48,12 @@ public abstract class NewRobotAutoBase extends OpMode {
         final double x, y, headingDeg;
         final double maxPower;
         final double durationS;
+        final double waitTagS;
         final boolean intakeOn;
         final boolean flushOn;
 
         private Step(StepType type, String label, double x, double y, double headingDeg,
-                     double maxPower, double durationS, boolean intakeOn, boolean flushOn) {
+                     double maxPower, double durationS, double waitTagS, boolean intakeOn, boolean flushOn) {
             this.type = type;
             this.label = label;
             this.x = x;
@@ -60,34 +61,39 @@ public abstract class NewRobotAutoBase extends OpMode {
             this.headingDeg = headingDeg;
             this.maxPower = maxPower;
             this.durationS = durationS;
+            this.waitTagS = waitTagS;
             this.intakeOn = intakeOn;
             this.flushOn = flushOn;
         }
 
         public static Step drive(String label, double x, double y, double headingDeg,
                                  double maxPower, boolean intakeOn, double timeoutS) {
-            return new Step(StepType.DRIVE, label, x, y, headingDeg, maxPower, timeoutS, intakeOn, false);
+            return new Step(StepType.DRIVE, label, x, y, headingDeg, maxPower, timeoutS, 0, intakeOn, false);
         }
 
         public static Step driveFlush(String label, double x, double y, double headingDeg,
                                       double maxPower, double timeoutS) {
-            return new Step(StepType.DRIVE, label, x, y, headingDeg, maxPower, timeoutS, false, true);
+            return new Step(StepType.DRIVE, label, x, y, headingDeg, maxPower, timeoutS, 0, false, true);
         }
 
         public static Step shoot(String label, double fireSeconds) {
-            return new Step(StepType.SHOOT, label, 0, 0, 0, 0, fireSeconds, false, false);
+            return new Step(StepType.SHOOT, label, 0, 0, 0, 0, fireSeconds, 0, false, false);
+        }
+
+        public static Step shootIfTagSeen(String label, double waitTagSeconds, double fireSeconds) {
+            return new Step(StepType.WAIT_TAG_AND_SHOOT, label, 0, 0, 0, 0, fireSeconds, waitTagSeconds, false, false);
         }
 
         public static Step flowerDown(String label) {
-            return new Step(StepType.FLOWER_DOWN, label, 0, 0, 0, 0, FLOWER_MOVE_MS / 1000.0, false, false);
+            return new Step(StepType.FLOWER_DOWN, label, 0, 0, 0, 0, FLOWER_MOVE_MS / 1000.0, 0, false, false);
         }
 
         public static Step flowerUp(String label) {
-            return new Step(StepType.FLOWER_UP, label, 0, 0, 0, 0, FLOWER_MOVE_MS / 1000.0, false, false);
+            return new Step(StepType.FLOWER_UP, label, 0, 0, 0, 0, FLOWER_MOVE_MS / 1000.0, 0, false, false);
         }
 
         public static Step waitStep(String label, double seconds, boolean intakeOn) {
-            return new Step(StepType.WAIT, label, 0, 0, 0, 0, seconds, intakeOn, false);
+            return new Step(StepType.WAIT, label, 0, 0, 0, 0, seconds, 0, intakeOn, false);
         }
     }
 
@@ -110,6 +116,8 @@ public abstract class NewRobotAutoBase extends OpMode {
     protected double[][] waypoints() { return new double[0][0]; }
 
     protected boolean shootsFirst() { return true; }
+    /** If > 0, waits up to this many seconds for an alliance hive AprilTag; only shoots if seen, else skips straight to driving. */
+    protected double waitForTagS() { return 0.0; }
     protected double autoRpmTrim() { return 0.0; }
     protected double fireDurationS() { return FIRE_S; }
     protected double viaExtendIn() { return 0.0; }
@@ -182,7 +190,7 @@ public abstract class NewRobotAutoBase extends OpMode {
     // =========================================================================
     // STATE & HARDWARE
     // =========================================================================
-    private enum ShotPhase { SPINUP, HOLD_RPM, OPEN_BLOCKER, FIRE }
+    private enum ShotPhase { WAIT_TAG, SPINUP, HOLD_RPM, OPEN_BLOCKER, FIRE }
 
     private Follower follower;
     private Pose startPose;
@@ -303,7 +311,11 @@ public abstract class NewRobotAutoBase extends OpMode {
             }
 
             if (shootsFirst()) {
-                steps.add(Step.shoot("Preload Shot", fireDurationS()));
+                if (waitForTagS() > 0) {
+                    steps.add(Step.shootIfTagSeen("Wait Tag + Shoot", waitForTagS(), fireDurationS()));
+                } else {
+                    steps.add(Step.shoot("Preload Shot", fireDurationS()));
+                }
             }
             for (int i = 1; i < p.length; i++) {
                 // Already mirrored in p[i], so store raw coords & bypass mirroring below.
@@ -442,6 +454,7 @@ public abstract class NewRobotAutoBase extends OpMode {
             Step s = steps.get(stepIndex);
             switch (s.type) {
                 case SHOOT:
+                case WAIT_TAG_AND_SHOOT:
                     runShootStep(s, wheelRpm, dt, nowMs);
                     break;
                 case DRIVE:
@@ -533,6 +546,17 @@ public abstract class NewRobotAutoBase extends OpMode {
                 state = s.label + " [SPINUP]";
                 break;
 
+            case WAIT_TAG_AND_SHOOT:
+                follower.breakFollowing();
+                shotPhase = ShotPhase.WAIT_TAG;
+                shotTimer.resetTimer();
+                resetShooterState();
+                setShooterPower(0);
+                setIntake(0, 0);
+                setBlocker(BLOCKER_CLOSED, nowMs);
+                state = s.label + " [WAIT_TAG]";
+                break;
+
             case DRIVE:
                 if (s.flushOn) {
                     setBlocker(BLOCKER_OPEN, nowMs);
@@ -603,6 +627,31 @@ public abstract class NewRobotAutoBase extends OpMode {
     private void runShootStep(Step s, double wheelRpm, double dt, long nowMs) {
         checkEncoderHealth(wheelRpm, nowMs);
         switch (shotPhase) {
+            case WAIT_TAG: {
+                setShooterPower(0);
+                setIntake(0, 0);
+                setBlocker(BLOCKER_CLOSED, nowMs);
+                boolean freshTag = haveTag && (nowMs - lastTagSeenMs) < TAG_STALE_MS;
+                if (freshTag) {
+                    shotPhase = ShotPhase.SPINUP;
+                    shotTimer.resetTimer();
+                    resetShooterState();
+                    lockedTargetRpm = computeTargetRpm(nowMs);
+                    state = s.label + " [TAG SEEN -> SPINUP]";
+                    android.util.Log.i("AUTO_SHOT", String.format(
+                            "TAG_SEEN [%s] dist=%.1f tx=%.1f target=%.0f t=%.2fs",
+                            s.label, rangeIn, targetTx, lockedTargetRpm, autoTimer.getElapsedTimeSeconds()));
+                } else if (shotTimer.getElapsedTimeSeconds() >= s.waitTagS) {
+                    android.util.Log.i("AUTO_SHOT", String.format(
+                            "NO_TAG_TIMEOUT [%s] waited=%.1fs -> skipping shot",
+                            s.label, s.waitTagS));
+                    advanceStep(nowMs);
+                } else {
+                    state = String.format("%s [WAIT TAG %.1f/%.0fs]",
+                            s.label, shotTimer.getElapsedTimeSeconds(), s.waitTagS);
+                }
+                break;
+            }
             case SPINUP: {
                 lockedTargetRpm = computeTargetRpm(nowMs);
                 setShooterPower(computeShooterPower(lockedTargetRpm, wheelRpm, dt));
