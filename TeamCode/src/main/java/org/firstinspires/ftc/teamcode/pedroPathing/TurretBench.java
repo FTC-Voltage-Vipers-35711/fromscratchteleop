@@ -39,6 +39,7 @@ public class TurretBench extends OpMode {
     private Servo turretRight;
 
     private double pos = SimpleCompTeleOp.TURRET_HOME;
+    private boolean armed = false; // NEVER moves turret on Init or Start until you press D-pad or B
     private boolean mirrorRight = SimpleCompTeleOp.TURRET_MIRROR_RIGHT;
     private int mode = 0; // 0 = BOTH, 1 = LEFT ONLY, 2 = RIGHT ONLY
 
@@ -51,6 +52,7 @@ public class TurretBench extends OpMode {
         turretLeft  = getServo("turretServoLeft",  "turret_servo_a", "left_turret");
         turretRight = getServo("turretServoRight", "turret_servo_b", "right_turret");
         pos = SimpleCompTeleOp.TURRET_HOME;
+        armed = false;
 
         telemetry.addData("Left / Right", (turretLeft != null ? "OK" : "MISSING")
                 + " / " + (turretRight != null ? "OK" : "MISSING"));
@@ -77,6 +79,7 @@ public class TurretBench extends OpMode {
 
         // Smoothly move and HOLD wherever you release! (higher = LEFT, lower = RIGHT)
         if ((dLeft || dRight || dUp || dDown) && (now - lastStepMs >= REPEAT_MS)) {
+            armed = true;
             lastStepMs = now;
             if (dLeft)  pos += STEP_COARSE;
             if (dRight) pos -= STEP_COARSE;
@@ -92,6 +95,7 @@ public class TurretBench extends OpMode {
             status = String.format(Locale.US, "SAVED HOME = %.3f", pos);
         }
         if (b && !prevB) {
+            armed = true;
             pos = SimpleCompTeleOp.TURRET_HOME;
             status = String.format(Locale.US, "JUMPED -> HOME (%.3f)", pos);
         }
@@ -122,8 +126,10 @@ public class TurretBench extends OpMode {
         double leftCmd  = pos;
         double rightCmd = mirrorRight ? (1.0 - pos) : pos;
 
-        if (turretLeft  != null && mode != 2) turretLeft.setPosition(leftCmd);
-        if (turretRight != null && mode != 1) turretRight.setPosition(rightCmd);
+        if (armed) {
+            if (turretLeft  != null && mode != 2) turretLeft.setPosition(leftCmd);
+            if (turretRight != null && mode != 1) turretRight.setPosition(rightCmd);
+        }
 
         String modeLabel = (mode == 0) ? "BOTH" : (mode == 1) ? "LEFT ONLY" : "RIGHT ONLY";
         telemetry.addData("Live Position", "%.3f  (L=%.3f, R=%.3f)", pos, leftCmd, rightCmd);

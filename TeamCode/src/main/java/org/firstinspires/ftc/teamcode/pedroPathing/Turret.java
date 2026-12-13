@@ -45,11 +45,10 @@ public final class Turret {
     public static int ONLY = 0;
 
     /**
-     * True when the servos are configured as Servos in the Driver Station but are programmed
-     * as CONTINUOUS rotation. Then 0.5 is stop, and everything either side is speed - a
-     * position command like 0.0 spins them forever.
+     * FALSE for this robot (turret servos are in POSITION mode). Prevents setPower(0)/stop()
+     * in autonomous & legacy OpModes from ever snapping the turret to 0.5 on Init/Start/Stop.
      */
-    public static boolean SERVO_IS_CONTINUOUS = true;
+    public static boolean SERVO_IS_CONTINUOUS = false;
 
     // Position mode mapping: servo value = CENTER + deg / DEG_PER_UNIT
     public static double SERVO_CENTER = 0.5;
