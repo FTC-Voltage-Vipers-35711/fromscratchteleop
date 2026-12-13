@@ -27,8 +27,8 @@ public class RedAutoGarden extends NewRobotAutoBase {
                 // 1. Preload shot
                 Step.shoot("1 Preload Shot", 2.5),
 
-                // 2. Move toward hive a teeny bit while flushing any clogged balls + drop flower mech
-                Step.driveFlush("2 Clear Wall + Flush", 56, 22, 270, 0.70, 2.5),
+                // 2. Move toward hive a teeny bit + drop flower mech
+                Step.drive("2 Clear Wall", 56, 22, 270, 0.70, false, 2.5),
                 Step.flowerDown("3 Flower Down"),
 
                 // 3. Approach Flower 1 (y=52: nudged 4 in left from 56 when facing left wall),

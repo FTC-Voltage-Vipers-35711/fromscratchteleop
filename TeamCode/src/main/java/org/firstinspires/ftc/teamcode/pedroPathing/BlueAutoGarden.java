@@ -7,12 +7,15 @@ import java.util.List;
 
 /**
  * BLUE 1-Tip Autonomous (Garden Spawn):
- * Same geometry as Red 1-Tip Garden (no path mirroring), using Blue hive tags & Blue DIST_K.
+ * Exact X-mirror of Red 1-Tip Garden (x -> 144 - x, heading -> 180 - heading) so the robot
+ * still starts with turret facing the Blue hive (+Y, h=270 deg), clears the wall (+14 in),
+ * turns 90 deg CCW to face the RIGHT wall (0 deg) for Blue Flower 1, tips/intakes, pulls out,
+ * and parks on the Blue side (128, 118, 0 deg).
  */
 @Autonomous(name = "Blue Auto (Garden)", group = "1 Match")
 public class BlueAutoGarden extends NewRobotAutoBase {
     @Override protected boolean isBlue() { return true; }
-    @Override protected boolean mirrorPaths() { return false; }
+    @Override protected boolean mirrorPaths() { return true; }
     @Override protected String autoName() { return "Blue 1-Tip Garden"; }
 
     @Override protected double[] startPoseCoords() {
@@ -24,8 +27,8 @@ public class BlueAutoGarden extends NewRobotAutoBase {
                 // 1. Preload shot
                 Step.shoot("1 Preload Shot", 2.5),
 
-                // 2. Move toward hive a teeny bit while flushing any clogged balls + drop flower mech
-                Step.driveFlush("2 Clear Wall + Flush", 56, 22, 270, 0.70, 2.5),
+                // 2. Move toward hive a teeny bit + drop flower mech
+                Step.drive("2 Clear Wall", 56, 22, 270, 0.70, false, 2.5),
                 Step.flowerDown("3 Flower Down"),
 
                 // 3. Approach Flower 1 (y=52: nudged 4 in left from 56 when facing left wall),

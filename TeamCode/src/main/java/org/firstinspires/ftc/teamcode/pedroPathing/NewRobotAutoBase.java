@@ -307,14 +307,8 @@ public abstract class NewRobotAutoBase extends OpMode {
             }
             for (int i = 1; i < p.length; i++) {
                 // Already mirrored in p[i], so store raw coords & bypass mirroring below.
-                // Flush clogged balls on Leg 1 right after opening shot without wasting time.
-                if (shootsFirst() && i == 1) {
-                    steps.add(Step.driveFlush("Leg 1 + Flush", p[i].getX(), p[i].getY(),
-                            Math.toDegrees(p[i].getHeading()), DRIVE_MAX_POWER, LEG_TIMEOUT_S));
-                } else {
-                    steps.add(Step.drive("Leg " + i, p[i].getX(), p[i].getY(),
-                            Math.toDegrees(p[i].getHeading()), DRIVE_MAX_POWER, false, LEG_TIMEOUT_S));
-                }
+                steps.add(Step.drive("Leg " + i, p[i].getX(), p[i].getY(),
+                        Math.toDegrees(p[i].getHeading()), DRIVE_MAX_POWER, false, LEG_TIMEOUT_S));
             }
         }
 
