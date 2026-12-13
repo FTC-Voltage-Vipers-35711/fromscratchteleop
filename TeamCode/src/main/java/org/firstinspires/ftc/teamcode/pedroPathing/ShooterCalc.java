@@ -62,10 +62,12 @@ public final class ShooterCalc {
      * Current rows are the old power guesses evaluated on the same curve, still PLACEHOLDERS.
      */
     public static double[][] TABLE = {
-            {45, 2700},   // CLAMP below the useful band (48 measured 2679; 45 is geometry-marginal)
-            {48, 2679},   // MEASURED 2026-11-21: 10 makes at reported 48-49, 0.72 power, 2610-2758 rpm
-            {60, 2536},   // MEASURED 2636 then -100: 4/4 discs in the hive, verified 2026-11-21 (every ball)
-            {79, 2820},   // MEASURED 2026-11-21: 15 makes at tape 72 / reported 78-80, 0.77 power, 2738-2882
+            {48, 2280},   // close-range clamp
+            {53, 2260},   // MEASURED 2026-12-12 @ 52.7 in (8 shots)
+            {58, 2215},   // MEASURED 2026-12-12 @ 57.3-60.8 in (17 shots)
+            {64, 2195},   // MEASURED 2026-12-13 closed-loop @ 63.7 in (11 shots, 2186-2207 rpm)
+            {70, 2215},   // MEASURED 2026-12-13 closed-loop @ 70.4 in (10 shots, 2186-2236 rpm)
+            {80, 2320},   // far-range extrapolation
     };
     // Not monotonic on purpose: fixed hood means the near shot needs MORE wheel speed to reach the
     // same target height (48 -> 2679 rpm, 60 -> 2625 rpm). Do not "smooth" this into a line.

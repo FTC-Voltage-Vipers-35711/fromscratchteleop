@@ -10,6 +10,7 @@ import com.qualcomm.robotcore.hardware.DcMotorEx;
 import com.qualcomm.robotcore.hardware.DcMotorSimple;
 import com.qualcomm.robotcore.hardware.PwmControl;
 import com.qualcomm.robotcore.hardware.Servo;
+import com.qualcomm.robotcore.hardware.VoltageSensor;
 import com.qualcomm.robotcore.util.Range;
 
 import java.util.List;
@@ -70,10 +71,11 @@ public class SimpleCompTeleOp extends OpMode {
     // Holds blocker closed & intake off until shooter RPM + turret aim are ready (0.9s spinup law)
     public static boolean WAIT_FOR_READY_TO_FEED = true;
 
-    // --- Shooter 0.9s Spinup (2:1 gearing, Bang-Bang Boost + FF + PID) ---
-    static final double DEFAULT_SHOOT_RPM         = 2000.0; // used if Limelight sees no tag
-    static final double SHOOTER_MAX_RPM           = 2600.0;
-    static final double SHOOTER_RPM_AT_FULL_POWER = 2570.0;
+    // --- Shooter 0.9s Spinup (2:1 gearing, Bang-Bang Boost + Voltage-Comp FF + PID) ---
+    static final double DEFAULT_SHOOT_RPM         = 2200.0; // used if Limelight sees no tag
+    static final double SHOOTER_MAX_RPM           = 2650.0;
+    static final double SHOOTER_RPM_AT_FULL_POWER = 2680.0; // measured 2200 rpm @ 0.818 pwr (12.0V)
+    static final double SHOOTER_NOMINAL_VOLTS     = 12.0;   // voltage feedforward reference
     static final double SHOOTER_MOTOR_CPR         = 28.0;
     static final double SHOOTER_WHEEL_PER_MOTOR   = 0.5;    // 2:1 reduction
     static final double SHOOTER_REVERSE_POWER     = -0.60;
@@ -128,6 +130,7 @@ public class SimpleCompTeleOp extends OpMode {
     private Servo flowerServo;
 
     private Limelight3A limelight;
+    private VoltageSensor batterySensor;
 
     // =========================================================================
     // STATE
@@ -219,6 +222,12 @@ public class SimpleCompTeleOp extends OpMode {
         turretServoLeft  = getAxonServo("turretServoLeft",  "turret_servo_a");
         turretServoRight = getAxonServo("turretServoRight", "turret_servo_b");
         flowerServo      = getServo("flowerServo",      "servo5");
+
+        // Battery voltage sensor (for voltage-compensated feedforward)
+        for (VoltageSensor vs : hardwareMap.voltageSensor) {
+            batterySensor = vs;
+            break;
+        }
 
         // Limelight (won't crash if unplugged)
         try {
@@ -585,7 +594,9 @@ public class SimpleCompTeleOp extends OpMode {
     }
 
     private double computeShooterPower(double targetRpm, double currentRpm, double dt) {
-        double ff = Range.clip(targetRpm / SHOOTER_RPM_AT_FULL_POWER, 0.0, 1.0);
+        double volts = (batterySensor != null) ? batterySensor.getVoltage() : SHOOTER_NOMINAL_VOLTS;
+        double vScale = (volts > 9.5) ? (SHOOTER_NOMINAL_VOLTS / volts) : 1.0;
+        double ff = Range.clip((targetRpm / SHOOTER_RPM_AT_FULL_POWER) * vScale, 0.0, 1.0);
 
         // If encoder ever unplugs, fall back to feedforward so the robot still shoots
         if (!encoderWorking) {

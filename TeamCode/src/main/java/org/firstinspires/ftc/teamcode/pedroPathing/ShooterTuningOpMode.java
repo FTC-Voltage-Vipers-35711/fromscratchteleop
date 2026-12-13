@@ -59,10 +59,10 @@ public class ShooterTuningOpMode extends OpMode {
     static final double TURN_RATE      = 0.55;
     static final double STICK_DEADBAND = 0.06;
 
-    static final double DEFAULT_RPM = 2000.0;
+    static final double DEFAULT_RPM = 2200.0;
     static final double RPM_STEP    = 50.0;
     static final double MIN_RPM     = 800.0;
-    static final double MAX_RPM     = 2600.0;
+    static final double MAX_RPM     = 2650.0;
 
     static final double BLOCKER_OPEN      = 0.630;
     static final double BLOCKER_CLOSED    = 0.310;
@@ -80,8 +80,9 @@ public class ShooterTuningOpMode extends OpMode {
 
     public static boolean WAIT_FOR_READY_TO_FEED = true;
 
-    // 0.9s Spinup parameters
-    static final double SHOOTER_RPM_AT_FULL_POWER = 2570.0;
+    // 0.9s Spinup parameters (voltage-compensated feedforward)
+    static final double SHOOTER_RPM_AT_FULL_POWER = 2680.0;
+    static final double SHOOTER_NOMINAL_VOLTS     = 12.0;
     static final double SHOOTER_MOTOR_CPR         = 28.0;
     static final double SHOOTER_WHEEL_PER_MOTOR   = 0.5;
     static final double SHOOTER_REVERSE_POWER     = -0.60;
@@ -755,7 +756,9 @@ public class ShooterTuningOpMode extends OpMode {
     }
 
     private double computeShooterPower(double target, double currentRpm, double dt) {
-        double ff = Range.clip(target / SHOOTER_RPM_AT_FULL_POWER, 0.0, 1.0);
+        double volts = getBatteryVoltage();
+        double vScale = (volts > 9.5) ? (SHOOTER_NOMINAL_VOLTS / volts) : 1.0;
+        double ff = Range.clip((target / SHOOTER_RPM_AT_FULL_POWER) * vScale, 0.0, 1.0);
         if (!encoderWorking) {
             boostActive = false;
             return ff;
