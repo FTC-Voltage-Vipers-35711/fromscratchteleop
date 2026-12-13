@@ -277,23 +277,6 @@ public class SimpleCompTeleOp extends OpMode {
         telemetry.update();
     }
 
-    private void updatePinpointTelemetry() {
-        if (pinpoint == null) {
-            telemetry.addData("Pinpoint (pc)", "NOT FOUND");
-            return;
-        }
-        try {
-            pinpoint.update();
-            double x   = pinpoint.getPosX(DistanceUnit.INCH);
-            double y   = pinpoint.getPosY(DistanceUnit.INCH);
-            double hdg = pinpoint.getHeading(AngleUnit.DEGREES);
-            telemetry.addData("Pinpoint (pc)", "x=%.1fin  y=%.1fin  hdg=%.1fdeg [%s]",
-                    x, y, hdg, pinpoint.getDeviceStatus());
-        } catch (Exception e) {
-            telemetry.addData("Pinpoint (pc)", "ERR: " + e.getMessage());
-        }
-    }
-
     @Override
     public void loop() {
         long nowNs = System.nanoTime();
