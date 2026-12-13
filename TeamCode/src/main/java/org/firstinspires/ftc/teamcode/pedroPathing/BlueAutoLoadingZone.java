@@ -21,11 +21,11 @@ public class BlueAutoLoadingZone extends NewRobotAutoBase {
         // Explicit Blue Loading Zone coordinates (intake facing bottom wall -Y=270 deg, turret facing hive +Y):
         //   Start: (83, 12, 270)
         //   Clear wall: (83, 24, 270)
-        //   Park: (128, 32, 180) — travel along +X, shifted +16 in left (+Y) off the y=0 wall into parking box
+        //   Park: (128, 29, 180) — travel along +X, shifted +13 in left (+Y) off the y=0 wall into parking box
         return new double[][]{
                 {83, 12, 270},
                 {83, 24, 270},
-                {128, 32, 180},
+                {128, 29, 180},
         };
     }
 }
