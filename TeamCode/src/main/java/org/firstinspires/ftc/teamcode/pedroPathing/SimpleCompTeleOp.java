@@ -25,7 +25,7 @@ import java.util.List;
  *   Right Trigger       Auto-speed 0.9s spinup -> waits for speed + aim -> opens blocker & blasts both stages
  *   Right Bumper        Full Flush: blocker OPEN, shooter REVERSE, both intake stages REVERSE
  *   D-pad Left / Right  Turn turret left / right (overrides Limelight auto-aim)
- *   D-pad Up / Down     Flower all the way OPEN / CLOSED (500ms, auto-opens on Init)
+ *   D-pad Down          Toggle flower OPEN / CLOSED (500ms, auto-opens on Init)
  *   Y (on pad 2)        Toggle Limelight auto-aim ON / OFF
  */
 @TeleOp(name = "Simple Comp TeleOp (Blue)", group = "1 Match")
@@ -139,8 +139,8 @@ public class SimpleCompTeleOp extends OpMode {
     private double flowerCmd = FLOWER_STOP;
     private long flowerStopMs = 0;
     private boolean flowerMoving = false;
+    private boolean flowerIsOpen = true; // starts OPEN on Init; D-pad Down toggles OPEN <-> CLOSED
     private String flowerState = "OPEN";
-    private boolean prevDpadUp = false;
     private boolean prevDpadDown = false;
 
     // Limelight & turret positional state (with old-robot PD + slew + stall guard)
@@ -233,6 +233,7 @@ public class SimpleCompTeleOp extends OpMode {
         // On Init: do NOT move turret! Only run flower UP for 0.5s (OPEN)
         turretPos = TURRET_HOME;
         turretArmed = false;
+        flowerIsOpen = true;
         startFlowerMove(FLOWER_UP, "OPENING", System.currentTimeMillis());
 
         telemetry.addLine((isRedAlliance ? "RED" : "BLUE") + " Simple Comp TeleOp Ready");
@@ -453,18 +454,19 @@ public class SimpleCompTeleOp extends OpMode {
     }
 
     // =========================================================================
-    // 4. FLOWER MECHANISM (D-pad UP = all the way OPEN, D-pad DOWN = all the way CLOSED)
+    // 4. FLOWER MECHANISM (D-pad DOWN toggles OPEN <-> CLOSED)
     // =========================================================================
     private void updateFlower(long nowMs) {
-        boolean up   = gamepad1.dpad_up   || gamepad2.dpad_up;
         boolean down = gamepad1.dpad_down || gamepad2.dpad_down;
 
-        if (up) {
-            startFlowerMove(FLOWER_UP, "OPENING", nowMs);
-        } else if (down) {
-            startFlowerMove(FLOWER_DOWN, "CLOSING", nowMs);
+        if (down && !prevDpadDown) {
+            flowerIsOpen = !flowerIsOpen;
+            if (flowerIsOpen) {
+                startFlowerMove(FLOWER_UP, "OPENING", nowMs);
+            } else {
+                startFlowerMove(FLOWER_DOWN, "CLOSING", nowMs);
+            }
         }
-        prevDpadUp   = up;
         prevDpadDown = down;
 
         updateFlowerTimer(nowMs);
