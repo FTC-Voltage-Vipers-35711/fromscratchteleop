@@ -26,6 +26,8 @@ import java.util.List;
  *   Controller A (Gamepad 1) — Full Drive + All Mechanisms:
  *     Left Stick          Drive / strafe (100% snappy power, no slew)
  *     Right Stick X       Rotate (85% turn rate)
+ *     B                   Toggle Field-Centric <-> Robot-Centric (starts Robot-Centric; press B for Field-Centric)
+ *     Y                   Re-zero Field-Centric heading (current robot facing becomes forward)
  *     Left Trigger        Intake stage 1 only (pollen blocker CLOSED, final stage OFF)
  *     Left Bumper         Intake reverse (both intake stages out, blocker OPEN)
  *     Right Trigger       Auto-speed 0.9s spinup -> waits for speed + aim -> opens blocker & feeds both stages
@@ -155,6 +157,14 @@ public class SimpleCompTeleOp extends OpMode {
     // =========================================================================
     private boolean autoAimEnabled = true; // slowly tracks AprilTags once seen (D-pad Up toggles)
     private boolean prevDpadUp = false;
+
+    // Field-centric drive state (Controller A: B toggles, Y re-zeroes heading; starts Robot-Centric)
+    private boolean fieldCentricEnabled = false;
+    private boolean prevPad1B = false;
+    private boolean prevPad1Y = false;
+    private double headingOffsetRad = 0.0;
+    private double currentHeadingRad = 0.0;
+    private boolean pinpointOk = false;
 
     // Flower timed open/close & manual override state (no blocking sleep!)
     private double flowerCmd = FLOWER_STOP;
@@ -305,23 +315,41 @@ public class SimpleCompTeleOp extends OpMode {
         }
         prevDpadUp = dpadUp;
 
+        // Read Pinpoint first so field-centric drive has the freshest heading every loop
+        updatePinpointTelemetry();
+
+        // Controller A: B toggles Field-Centric <-> Robot-Centric; Y re-zeroes heading
+        if (gamepad1.b && !prevPad1B) {
+            fieldCentricEnabled = !fieldCentricEnabled;
+        }
+        prevPad1B = gamepad1.b;
+        if (gamepad1.y && !prevPad1Y) {
+            headingOffsetRad = currentHeadingRad;
+        }
+        prevPad1Y = gamepad1.y;
+
         updateDrive();
         updateLimelight(nowMs);
         updateTurret(dt, nowMs);
         updateFlower(nowMs);
         updateShooterAndIntake(dt, nowMs);
 
+        boolean fcActive = fieldCentricEnabled && pinpointOk;
+        telemetry.addData("Drive", fcActive
+                ? String.format("FIELD-CENTRIC (hdg=%.1f deg | B=toggle Y=zero)",
+                Math.toDegrees(currentHeadingRad - headingOffsetRad))
+                : "ROBOT-CENTRIC (press B for Field-Centric)");
         telemetry.addData("Flower", "%s (cmd=%.2f)", flowerState, flowerCmd);
         telemetry.addData("Blocker", blockerManualOverride
                 ? String.format("MANUAL %.3f (A/B)", blockerManualPos)
                 : String.format("AUTO %.3f", Double.isNaN(lastBlockerTarget) ? BLOCKER_CLOSED : lastBlockerTarget));
         telemetry.addData("AutoAim", autoAimEnabled ? "ON (D-pad Up)" : "OFF (D-pad Up)");
-        updatePinpointTelemetry();
         telemetry.update();
     }
 
     private void updatePinpointTelemetry() {
         if (pinpoint == null) {
+            pinpointOk = false;
             telemetry.addData("Pinpoint (pc)", "NOT FOUND");
             return;
         }
@@ -330,9 +358,12 @@ public class SimpleCompTeleOp extends OpMode {
             double x   = pinpoint.getPosX(DistanceUnit.INCH);
             double y   = pinpoint.getPosY(DistanceUnit.INCH);
             double hdg = pinpoint.getHeading(AngleUnit.DEGREES);
+            currentHeadingRad = pinpoint.getHeading(AngleUnit.RADIANS);
+            pinpointOk = !Double.isNaN(currentHeadingRad);
             telemetry.addData("Pinpoint (pc)", "x=%.1fin  y=%.1fin  hdg=%.1fdeg [%s]",
                     x, y, hdg, pinpoint.getDeviceStatus());
         } catch (Exception e) {
+            pinpointOk = false;
             telemetry.addData("Pinpoint (pc)", "ERR: " + e.getMessage());
         }
     }
@@ -344,12 +375,23 @@ public class SimpleCompTeleOp extends OpMode {
     }
 
     // =========================================================================
-    // 1. DRIVING (gamepad1 sticks — snappy 100% power, 55% turn rate)
+    // 1. DRIVING (gamepad1 sticks — snappy 100% power; B toggles Field-Centric, Y zeroes heading)
     // =========================================================================
     private void updateDrive() {
         double forward = -dead(gamepad1.left_stick_y);
         double right   =  dead(gamepad1.left_stick_x);
         double rotate  =  dead(gamepad1.right_stick_x) * TURN_RATE;
+
+        if (fieldCentricEnabled && pinpointOk) {
+            // Rotate driver field-frame (forward, right) into robot frame by heading (CCW positive)
+            double h = currentHeadingRad - headingOffsetRad;
+            double cos = Math.cos(h);
+            double sin = Math.sin(h);
+            double rotForward = forward * cos - right * sin;
+            double rotRight   = forward * sin + right * cos;
+            forward = rotForward;
+            right   = rotRight;
+        }
 
         double fl = forward + right + rotate;
         double fr = forward - right - rotate;
