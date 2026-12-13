@@ -22,16 +22,26 @@ import java.util.List;
 /**
  * Simple Competition TeleOp (Blue Alliance by default; see SimpleCompRedTeleOp for Red).
  *
- * Controls (Gamepad 1 drives; buttons & d-pad work on Gamepad 1 OR Gamepad 2):
- *   Left Stick          Drive / strafe (100% snappy power, no slew)
- *   Right Stick X       Rotate (55% turn rate)
- *   Left Trigger        Intake stage 1 only (pollen blocker CLOSED, final stage OFF)
- *   Left Bumper         Intake reverse (both intake stages out, blocker CLOSED)
- *   Right Trigger       Auto-speed 0.9s spinup -> waits for speed + aim -> opens blocker & blasts both stages
- *   Right Bumper        Full Flush: blocker OPEN, shooter REVERSE, both intake stages REVERSE
- *   D-pad Left / Right  Turn turret left / right (overrides Limelight auto-aim)
- *   D-pad Down          Toggle flower OPEN / CLOSED (500ms, auto-opens on Init)
- *   Y (on pad 2)        Toggle Limelight auto-aim ON / OFF
+ * Controls:
+ *   Controller A (Gamepad 1) — Full Drive + All Mechanisms:
+ *     Left Stick          Drive / strafe (100% snappy power, no slew)
+ *     Right Stick X       Rotate (85% turn rate)
+ *     Left Trigger        Intake stage 1 only (pollen blocker CLOSED, final stage OFF)
+ *     Left Bumper         Intake reverse (both intake stages out, blocker OPEN)
+ *     Right Trigger       Auto-speed 0.9s spinup -> waits for speed + aim -> opens blocker & feeds both stages
+ *     Right Bumper        Full Flush: blocker OPEN, shooter REVERSE, both intake stages REVERSE
+ *     D-pad Left / Right  Turn turret left / right (overrides Limelight auto-aim)
+ *     D-pad Down          Toggle flower OPEN / CLOSED (500ms, auto-opens on Init)
+ *     D-pad Up            Toggle Limelight auto-aim ON / OFF
+ *
+ *   Controller B (Gamepad 2) — Shooting, Intake, Flower, Turret + Manual Overrides:
+ *     LT / LB / RT / RB   Same intake / reverse / shoot / flush controls (clears blocker manual override)
+ *     D-pad Left / Right  Turn turret left / right (overrides Limelight auto-aim)
+ *     D-pad Down          Toggle flower OPEN / CLOSED (500ms timed move)
+ *     D-pad Up            Toggle Limelight auto-aim ON / OFF
+ *     A / B (hold)        Manual pollen blocker override: slowly move blocker OPEN (A) / CLOSED (B)
+ *                         (stays where released; automatically returns to normal open/close on RT/RB/LT/LB)
+ *     X / Y (hold)        Manual flower override: slowly/directly drive flower UP (X) / DOWN (Y) while held
  */
 @TeleOp(name = "Simple Comp TeleOp (Blue)", group = "1 Match")
 public class SimpleCompTeleOp extends OpMode {
@@ -49,9 +59,10 @@ public class SimpleCompTeleOp extends OpMode {
     protected boolean isRedAlliance = false;
 
     // --- Pollen Blocker (0.630 = OPEN, 0.310 = CLOSED; relaxes PWM after 350ms when OPEN so it never buzzes) ---
-    public static double BLOCKER_OPEN      = 0.630;
-    public static double BLOCKER_CLOSED    = 0.310;
-    static final long    BLOCKER_SETTLE_MS = 350;
+    public static double BLOCKER_OPEN         = 0.630;
+    public static double BLOCKER_CLOSED       = 0.310;
+    public static double BLOCKER_MANUAL_SPEED = 0.35; // units/sec for gamepad2 A/B manual override
+    static final long    BLOCKER_SETTLE_MS    = 350;
 
     // --- Turret Servos (Positional mode, slow & smooth; NEVER moves by itself on Init/Start) ---
     public static double  TURRET_HOME         = 0.500;
@@ -142,13 +153,14 @@ public class SimpleCompTeleOp extends OpMode {
     // =========================================================================
     // STATE
     // =========================================================================
-    private boolean autoAimEnabled = true; // slowly tracks AprilTags once seen (pad2 Y toggles)
-    private boolean prevPad2Y = false;
+    private boolean autoAimEnabled = true; // slowly tracks AprilTags once seen (D-pad Up toggles)
+    private boolean prevDpadUp = false;
 
-    // Flower timed open/close state (no blocking sleep!)
+    // Flower timed open/close & manual override state (no blocking sleep!)
     private double flowerCmd = FLOWER_STOP;
     private long flowerStopMs = 0;
     private boolean flowerMoving = false;
+    private boolean flowerManualActive = false;
     private boolean flowerIsOpen = true; // starts OPEN on Init; D-pad Down toggles OPEN <-> CLOSED
     private String flowerState = "OPEN";
     private boolean prevDpadDown = false;
@@ -179,10 +191,12 @@ public class SimpleCompTeleOp extends OpMode {
     private boolean encoderWorking = true;
     private long zeroRpmSinceMs = 0;
 
-    // Blocker settle timer (cuts PWM once OPEN settles so servo stops buzzing)
+    // Blocker settle timer + gamepad2 A/B manual override
     private double lastBlockerTarget = Double.NaN;
     private long blockerMoveStartMs = 0;
     private boolean blockerRelaxed = false;
+    private boolean blockerManualOverride = false;
+    private double blockerManualPos = BLOCKER_CLOSED;
 
     @Override
     public void init() {
@@ -284,11 +298,12 @@ public class SimpleCompTeleOp extends OpMode {
         lastLoopNs = nowNs;
         long nowMs = System.currentTimeMillis();
 
-        // Toggle Limelight auto-aim with gamepad2 Y
-        if (gamepad2.y && !prevPad2Y) {
+        // Toggle Limelight auto-aim with D-pad Up (either controller)
+        boolean dpadUp = gamepad1.dpad_up || gamepad2.dpad_up;
+        if (dpadUp && !prevDpadUp) {
             autoAimEnabled = !autoAimEnabled;
         }
-        prevPad2Y = gamepad2.y;
+        prevDpadUp = dpadUp;
 
         updateDrive();
         updateLimelight(nowMs);
@@ -296,10 +311,11 @@ public class SimpleCompTeleOp extends OpMode {
         updateFlower(nowMs);
         updateShooterAndIntake(dt, nowMs);
 
-        telemetry.addData("Flower", "%s (cmd=%.2f up=%b dn=%b)",
-                flowerState, flowerCmd,
-                gamepad1.dpad_up || gamepad2.dpad_up,
-                gamepad1.dpad_down || gamepad2.dpad_down);
+        telemetry.addData("Flower", "%s (cmd=%.2f)", flowerState, flowerCmd);
+        telemetry.addData("Blocker", blockerManualOverride
+                ? String.format("MANUAL %.3f (A/B)", blockerManualPos)
+                : String.format("AUTO %.3f", Double.isNaN(lastBlockerTarget) ? BLOCKER_CLOSED : lastBlockerTarget));
+        telemetry.addData("AutoAim", autoAimEnabled ? "ON (D-pad Up)" : "OFF (D-pad Up)");
         updatePinpointTelemetry();
         telemetry.update();
     }
@@ -498,9 +514,38 @@ public class SimpleCompTeleOp extends OpMode {
     }
 
     // =========================================================================
-    // 4. FLOWER MECHANISM (D-pad DOWN toggles OPEN <-> CLOSED)
+    // 4. FLOWER MECHANISM (D-pad DOWN toggles OPEN/CLOSED; gamepad2 X/Y manual override)
     // =========================================================================
     private void updateFlower(long nowMs) {
+        boolean manualUp   = gamepad2.x;
+        boolean manualDown = gamepad2.y;
+
+        if (manualUp || manualDown) {
+            // Gamepad 2 X / Y manual override: drive flower continuously while held
+            flowerMoving = false;
+            flowerManualActive = true;
+            if (manualUp) {
+                flowerCmd = FLOWER_UP;
+                flowerIsOpen = true;
+                flowerState = "MANUAL UP (X)";
+            } else {
+                flowerCmd = FLOWER_DOWN;
+                flowerIsOpen = false;
+                flowerState = "MANUAL DOWN (Y)";
+            }
+            if (flowerServo != null) flowerServo.setPosition(flowerCmd);
+            prevDpadDown = gamepad1.dpad_down || gamepad2.dpad_down;
+            return;
+        }
+
+        if (flowerManualActive) {
+            // Released X / Y override -> stop CR servo immediately
+            flowerManualActive = false;
+            flowerCmd = FLOWER_STOP;
+            flowerState = flowerIsOpen ? "OPEN (MANUAL)" : "CLOSED (MANUAL)";
+            if (flowerServo != null) flowerServo.setPosition(FLOWER_STOP);
+        }
+
         boolean down = gamepad1.dpad_down || gamepad2.dpad_down;
 
         if (down && !prevDpadDown) {
@@ -543,6 +588,21 @@ public class SimpleCompTeleOp extends OpMode {
         boolean shoot         = gamepad1.right_trigger > 0.1 || gamepad2.right_trigger > 0.1;
         boolean intakeReverse = gamepad1.left_bumper  || gamepad2.left_bumper;
         boolean intake        = gamepad1.left_trigger  > 0.1 || gamepad2.left_trigger  > 0.1;
+
+        // Gamepad 2 A/B manual pollen blocker override (slowly jogs open/closed; cleared on any action button)
+        boolean blockerJogOpen  = gamepad2.a;
+        boolean blockerJogClose = gamepad2.b;
+        if (flush || shoot || intakeReverse || intake) {
+            blockerManualOverride = false;
+        } else if (blockerJogOpen || blockerJogClose) {
+            if (!blockerManualOverride) {
+                blockerManualPos = Double.isNaN(lastBlockerTarget) ? BLOCKER_CLOSED : lastBlockerTarget;
+                blockerManualOverride = true;
+            }
+            double dir = blockerJogOpen ? 1.0 : -1.0;
+            blockerManualPos = Range.clip(blockerManualPos + dir * BLOCKER_MANUAL_SPEED * dt, 0.0, 1.0);
+            setBlockerDirect(blockerManualPos);
+        }
 
         double wheelRpm = getFlywheelRpm();
         double targetRpm = getAutoTargetRpm(nowMs);
@@ -591,12 +651,14 @@ public class SimpleCompTeleOp extends OpMode {
             telemetry.addData("Mode", "INTAKE (stage 1 only, blocker closed)");
 
         } else {
-            // IDLE: everything off, blocker closed
-            setBlocker(BLOCKER_CLOSED, nowMs);
+            // IDLE: everything off; keep blocker at manual override pos if set, else CLOSED
+            if (!blockerManualOverride) {
+                setBlocker(BLOCKER_CLOSED, nowMs);
+            }
             setShooterPower(0);
             setIntake(0, 0);
             resetShooterState();
-            telemetry.addData("Mode", "IDLE");
+            telemetry.addData("Mode", blockerManualOverride ? "IDLE (blocker manual)" : "IDLE");
         }
 
         double distIn = (haveTag && targetTa > 0) ? ShooterCalc.distanceFromArea(targetTa) : -1;
@@ -714,6 +776,16 @@ public class SimpleCompTeleOp extends OpMode {
     private void setIntake(double firstPower, double finalPower) {
         if (intakeFirst != null) intakeFirst.setPower(firstPower);
         if (intakeFinal != null) intakeFinal.setPower(finalPower);
+    }
+
+    private void setBlockerDirect(double pos) {
+        if (intakeBlocker == null) return;
+        lastBlockerTarget = pos;
+        blockerRelaxed = false;
+        if (intakeBlocker instanceof PwmControl) {
+            try { ((PwmControl) intakeBlocker).setPwmEnable(); } catch (Exception ignored) { }
+        }
+        intakeBlocker.setPosition(pos);
     }
 
     private void setBlocker(double pos, long nowMs) {

@@ -2,30 +2,42 @@ package org.firstinspires.ftc.teamcode.pedroPathing;
 
 import com.qualcomm.robotcore.eventloop.opmode.Autonomous;
 
+import java.util.Arrays;
+import java.util.List;
+
 /**
- * BLUE, garden spawn. Same waypoints as Red Garden (start bottom-left, travel LEFT); only the
- * hive it shoots at is blue. No mirroring.
+ * BLUE 1-Tip Autonomous (Garden Spawn):
+ * Same geometry as Red 1-Tip Garden (no path mirroring), using Blue hive tags & Blue DIST_K.
  */
 @Autonomous(name = "Blue Auto (Garden)", group = "1 Match")
-public class BlueAutoGarden extends AutoPathBase {
+public class BlueAutoGarden extends NewRobotAutoBase {
     @Override protected boolean isBlue() { return true; }
-
-    /** Blue hive tags and blue DIST_K, but the waypoints below are already blue-side. */
     @Override protected boolean mirrorPaths() { return false; }
+    @Override protected String autoName() { return "Blue 1-Tip Garden"; }
 
-    @Override protected boolean shootsFirst() { return true; }   // spin up + shoot the preload, then drive
-    @Override protected double finalExtendIn() { return 4.0; }   // finish inside parking
+    @Override protected double[] startPoseCoords() {
+        return new double[]{56, 8, 270};
+    }
 
-    @Override protected String autoName() { return "Blue Garden"; }
+    @Override protected List<Step> buildSteps() {
+        return Arrays.asList(
+                // 1. Preload shot
+                Step.shoot("1 Preload Shot", 2.5),
 
-    @Override protected double[][] waypoints() {
-        // Same geometry as Red Garden: start bottom-left facing +Y, travel LEFT (-x). Only the
-        // hive differs (blue tags / blue DIST_K). Confirmed on the field 2026-11-21: the robot
-        // goes left, not right.
-        return new double[][]{
-                {56, 8, 90},          // bottom-left, facing +Y
-                {22, 47.01, 180},     // up and to the left
-                {9.03, 96.52, 285},   // top-left
-        };
+                // 2. Move toward hive a teeny bit while flushing any clogged balls + drop flower mech
+                Step.driveFlush("2 Clear Wall + Flush", 56, 22, 270, 0.70, 2.5),
+                Step.flowerDown("3 Flower Down"),
+
+                // 3. Approach Flower 1 (y=52: nudged 4 in left from 56 when facing left wall),
+                //    tip & intake, slowly back out, then raise flower mech
+                Step.drive("4 Align F1", 32, 52, 180, 0.75, true, 3.0),
+                Step.drive("5 Tip F1", 15, 52, 180, 0.38, true, 2.5),
+                Step.waitStep("6 Intake F1", 0.65, true),
+                Step.drive("7 Pull Out F1", 38, 52, 180, 0.35, true, 3.0),
+                Step.flowerUp("8 Flower Up"),
+
+                // 4. Park deeper inside the parking zone so it counts cleanly
+                Step.drive("9 Park", 16, 118, 180, 0.80, false, 3.5)
+        );
     }
 }

@@ -33,23 +33,20 @@ public class Constants {
     // =====================================================================
     public static MecanumConstants driveConstants = new MecanumConstants()
             .maxPower(1)
-            // Names do NOT match physical corners on this robot (verified 11-14 with Motor Direction Test):
-            //   front_left_motor = front-left,  front_right_motor = BACK-left,
-            //   back_left_motor  = FRONT-right, back_right_motor  = back-right.
-            // Pedro slots point at the real corners. Each motor keeps the direction that rolls its
-            // wheel forward on +power (all four roll forward on A in Drive Mix Diagnostic).
-            .leftFrontMotorName("front_left_motor")
-            .leftRearMotorName("front_right_motor")
-            .rightFrontMotorName("back_left_motor")
-            .rightRearMotorName("back_right_motor")
-            .leftFrontMotorDirection(DcMotorSimple.Direction.REVERSE)   // front_left_motor
-            .leftRearMotorDirection(DcMotorSimple.Direction.FORWARD)    // front_right_motor
-            .rightFrontMotorDirection(DcMotorSimple.Direction.FORWARD)  // back_left_motor
-            .rightRearMotorDirection(DcMotorSimple.Direction.FORWARD)   // back_right_motor
-            // BRAKE on release: FLOAT lets a 14 lb mecanum coast, which drivers read as "it keeps going".
+            // New robot (meet2FinalTeleop.xml, verified in SimpleCompTeleOp):
+            //   Expansion Hub 3: front_left (p0 FORWARD), front_right (p1 FORWARD),
+            //                    back_left (p2 REVERSE), back_right (p3 FORWARD).
+            .leftFrontMotorName("front_left")
+            .leftRearMotorName("back_left")
+            .rightFrontMotorName("front_right")
+            .rightRearMotorName("back_right")
+            .leftFrontMotorDirection(DcMotorSimple.Direction.FORWARD)
+            .leftRearMotorDirection(DcMotorSimple.Direction.REVERSE)
+            .rightFrontMotorDirection(DcMotorSimple.Direction.FORWARD)
+            .rightRearMotorDirection(DcMotorSimple.Direction.FORWARD)
             .useBrakeModeInTeleOp(true)
-            .xVelocity(77)    // Forward Velocity Tuner (in/s), 11-14 after motor-corner fix + ramp (was 62)
-            .yVelocity(47);   // Lateral Velocity Tuner (in/s); strafes ~76% of forward speed, drifts ~13 deg
+            .xVelocity(77)
+            .yVelocity(47);
 
     // =====================================================================
     //  goBILDA PINPOINT (2 odometry pods)
@@ -74,7 +71,7 @@ public class Constants {
             .strafePodX(-3.75)  // strafe pod is 11.5 in from front; center is 7.75 in from front -> 3.75 in BEHIND center
             .encoderResolution(GoBildaPinpointDriver.GoBildaOdometryPods.goBILDA_4_BAR_POD)
             .forwardEncoderDirection(GoBildaPinpointDriver.EncoderDirection.FORWARD)
-            .strafeEncoderDirection(GoBildaPinpointDriver.EncoderDirection.REVERSED); // pushing left made Y go down -> flipped
+            .strafeEncoderDirection(GoBildaPinpointDriver.EncoderDirection.FORWARD); // flipped 2026-12-13: REVERSED caused +X runaway on new robot
 
     public static PathConstraints pathConstraints = new PathConstraints(0.99, 100, 1, 1);
 
