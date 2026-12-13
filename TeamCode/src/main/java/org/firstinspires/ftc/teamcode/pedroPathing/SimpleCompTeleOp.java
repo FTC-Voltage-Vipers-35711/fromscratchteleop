@@ -36,9 +36,9 @@ public class SimpleCompTeleOp extends OpMode {
     // TUNING CONSTANTS (all easy to edit right here)
     // =========================================================================
 
-    // --- Drive (snappy 100% power, 55% turn rate, no slew) ---
+    // --- Drive (snappy 100% power, 85% turn rate, no slew) ---
     public static double DRIVE_POWER    = 1.00;
-    public static double TURN_RATE      = 0.55;
+    public static double TURN_RATE      = 0.85;
     public static double STICK_DEADBAND = 0.06;
 
     // --- Alliance (overridden to true in SimpleCompRedTeleOp) ---
@@ -67,6 +67,7 @@ public class SimpleCompTeleOp extends OpMode {
     static final double INTAKE_SECOND_IN  =  1.0;
     static final double INTAKE_FIRST_OUT  =  1.0;
     static final double INTAKE_SECOND_OUT = -1.0;
+    public static double SHOOT_FEED_SCALE = 0.80; // 20% slower feed while shooting so flywheel recovers
 
     // Holds blocker closed & intake off until shooter RPM + turret aim are ready (0.9s spinup law)
     public static boolean WAIT_FOR_READY_TO_FEED = true;
@@ -531,7 +532,7 @@ public class SimpleCompTeleOp extends OpMode {
 
             if (speedReady && turretReady) {
                 setBlocker(BLOCKER_OPEN, nowMs);
-                setIntake(INTAKE_FIRST_IN, INTAKE_SECOND_IN);
+                setIntake(INTAKE_FIRST_IN * SHOOT_FEED_SCALE, INTAKE_SECOND_IN * SHOOT_FEED_SCALE);
                 telemetry.addData("Mode", "SHOOTING (blasting!)");
             } else {
                 setBlocker(BLOCKER_CLOSED, nowMs);

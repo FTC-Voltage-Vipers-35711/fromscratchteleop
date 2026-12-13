@@ -56,7 +56,7 @@ public class ShooterTuningOpMode extends OpMode {
     // TUNING CONSTANTS (matches SimpleCompTeleOp)
     // =========================================================================
     static final double DRIVE_POWER    = 1.00;
-    static final double TURN_RATE      = 0.55;
+    static final double TURN_RATE      = 0.85;
     static final double STICK_DEADBAND = 0.06;
 
     static final double DEFAULT_RPM = 2200.0;
@@ -77,6 +77,7 @@ public class ShooterTuningOpMode extends OpMode {
     static final double INTAKE_SECOND_IN  =  1.0;
     static final double INTAKE_FIRST_OUT  =  1.0;
     static final double INTAKE_SECOND_OUT = -1.0;
+    public static double SHOOT_FEED_SCALE = 0.80; // 20% slower feed while shooting so flywheel recovers
 
     public static boolean WAIT_FOR_READY_TO_FEED = true;
 
@@ -691,7 +692,7 @@ public class ShooterTuningOpMode extends OpMode {
                 }
                 if (wheelRpm < lastShotMinRpm) lastShotMinRpm = wheelRpm;
                 setBlocker(BLOCKER_OPEN, nowMs);
-                setIntake(INTAKE_FIRST_IN, INTAKE_SECOND_IN);
+                setIntake(INTAKE_FIRST_IN * SHOOT_FEED_SCALE, INTAKE_SECOND_IN * SHOOT_FEED_SCALE);
             } else {
                 setBlocker(BLOCKER_CLOSED, nowMs);
                 setIntake(0, 0);
