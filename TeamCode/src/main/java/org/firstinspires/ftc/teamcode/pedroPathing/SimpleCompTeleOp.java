@@ -1,5 +1,6 @@
 package org.firstinspires.ftc.teamcode.pedroPathing;
 
+import com.qualcomm.hardware.gobilda.GoBildaPinpointDriver;
 import com.qualcomm.hardware.limelightvision.LLResult;
 import com.qualcomm.hardware.limelightvision.LLResultTypes;
 import com.qualcomm.hardware.limelightvision.Limelight3A;
@@ -12,6 +13,9 @@ import com.qualcomm.robotcore.hardware.PwmControl;
 import com.qualcomm.robotcore.hardware.Servo;
 import com.qualcomm.robotcore.hardware.VoltageSensor;
 import com.qualcomm.robotcore.util.Range;
+
+import org.firstinspires.ftc.robotcore.external.navigation.AngleUnit;
+import org.firstinspires.ftc.robotcore.external.navigation.DistanceUnit;
 
 import java.util.List;
 
@@ -133,6 +137,7 @@ public class SimpleCompTeleOp extends OpMode {
 
     private Limelight3A limelight;
     private VoltageSensor batterySensor;
+    private GoBildaPinpointDriver pinpoint;
 
     // =========================================================================
     // STATE
@@ -241,6 +246,14 @@ public class SimpleCompTeleOp extends OpMode {
             limelight = null;
         }
 
+        // Pinpoint odometry computer ("pc" on Expansion Hub I2C bus 3)
+        try {
+            pinpoint = hardwareMap.get(GoBildaPinpointDriver.class, "pc");
+            pinpoint.resetPosAndIMU();
+        } catch (Exception e) {
+            pinpoint = null;
+        }
+
         // On Init: do NOT move turret! Only run flower UP for 0.5s (OPEN)
         turretPos = TURRET_HOME;
         turretArmed = false;
@@ -249,6 +262,7 @@ public class SimpleCompTeleOp extends OpMode {
 
         telemetry.addLine((isRedAlliance ? "RED" : "BLUE") + " Simple Comp TeleOp Ready");
         telemetry.addData("Limelight", limelight != null ? "OK" : "NOT FOUND");
+        telemetry.addData("Pinpoint (pc)", pinpoint != null ? "OK" : "NOT FOUND");
         telemetry.update();
     }
 
@@ -259,7 +273,25 @@ public class SimpleCompTeleOp extends OpMode {
                 flowerState, flowerCmd,
                 gamepad1.dpad_up || gamepad2.dpad_up,
                 gamepad1.dpad_down || gamepad2.dpad_down);
+        updatePinpointTelemetry();
         telemetry.update();
+    }
+
+    private void updatePinpointTelemetry() {
+        if (pinpoint == null) {
+            telemetry.addData("Pinpoint (pc)", "NOT FOUND");
+            return;
+        }
+        try {
+            pinpoint.update();
+            double x   = pinpoint.getPosX(DistanceUnit.INCH);
+            double y   = pinpoint.getPosY(DistanceUnit.INCH);
+            double hdg = pinpoint.getHeading(AngleUnit.DEGREES);
+            telemetry.addData("Pinpoint (pc)", "x=%.1fin  y=%.1fin  hdg=%.1fdeg [%s]",
+                    x, y, hdg, pinpoint.getDeviceStatus());
+        } catch (Exception e) {
+            telemetry.addData("Pinpoint (pc)", "ERR: " + e.getMessage());
+        }
     }
 
     @Override
@@ -285,7 +317,25 @@ public class SimpleCompTeleOp extends OpMode {
                 flowerState, flowerCmd,
                 gamepad1.dpad_up || gamepad2.dpad_up,
                 gamepad1.dpad_down || gamepad2.dpad_down);
+        updatePinpointTelemetry();
         telemetry.update();
+    }
+
+    private void updatePinpointTelemetry() {
+        if (pinpoint == null) {
+            telemetry.addData("Pinpoint (pc)", "NOT FOUND");
+            return;
+        }
+        try {
+            pinpoint.update();
+            double x   = pinpoint.getPosX(DistanceUnit.INCH);
+            double y   = pinpoint.getPosY(DistanceUnit.INCH);
+            double hdg = pinpoint.getHeading(AngleUnit.DEGREES);
+            telemetry.addData("Pinpoint (pc)", "x=%.1fin  y=%.1fin  hdg=%.1fdeg [%s]",
+                    x, y, hdg, pinpoint.getDeviceStatus());
+        } catch (Exception e) {
+            telemetry.addData("Pinpoint (pc)", "ERR: " + e.getMessage());
+        }
     }
 
     @Override

@@ -2,6 +2,7 @@ package org.firstinspires.ftc.teamcode.pedroPathing;
 
 import android.util.Log;
 
+import com.qualcomm.hardware.gobilda.GoBildaPinpointDriver;
 import com.qualcomm.hardware.limelightvision.LLResult;
 import com.qualcomm.hardware.limelightvision.LLResultTypes;
 import com.qualcomm.hardware.limelightvision.Limelight3A;
@@ -14,6 +15,9 @@ import com.qualcomm.robotcore.hardware.PwmControl;
 import com.qualcomm.robotcore.hardware.Servo;
 import com.qualcomm.robotcore.hardware.VoltageSensor;
 import com.qualcomm.robotcore.util.Range;
+
+import org.firstinspires.ftc.robotcore.external.navigation.AngleUnit;
+import org.firstinspires.ftc.robotcore.external.navigation.DistanceUnit;
 
 import java.io.File;
 import java.io.FileWriter;
@@ -180,6 +184,7 @@ public class ShooterTuningOpMode extends OpMode {
     private Servo intakeBlocker, turretServoLeft, turretServoRight;
     private Limelight3A limelight;
     private VoltageSensor batterySensor;
+    private GoBildaPinpointDriver pinpoint;
 
     // =========================================================================
     // STATE
@@ -296,8 +301,17 @@ public class ShooterTuningOpMode extends OpMode {
             limelight = null;
         }
 
+        // Pinpoint odometry computer ("pc" on Expansion Hub I2C bus 3)
+        try {
+            pinpoint = hardwareMap.get(GoBildaPinpointDriver.class, "pc");
+            pinpoint.resetPosAndIMU();
+        } catch (Exception e) {
+            pinpoint = null;
+        }
+
         telemetry.addLine("Shooter Distance & Battery Tuner Ready!");
         telemetry.addData("Limelight", limelight != null ? "OK" : "NOT FOUND");
+        telemetry.addData("Pinpoint (pc)", pinpoint != null ? "OK" : "NOT FOUND");
         telemetry.addLine("LT=intake+aim+guess | U/D=+-50 RPM | RT=shoot | A=save");
         telemetry.update();
     }
@@ -723,6 +737,20 @@ public class ShooterTuningOpMode extends OpMode {
         telemetry.addData("Turret / LL", freshTag
                 ? String.format(Locale.US, "%s | dist=%.1fin tx=%.1f ta=%.5f", turretStatus, distIn, targetTx, targetTa)
                 : turretStatus + " | NO TAG");
+        if (pinpoint == null) {
+            telemetry.addData("Pinpoint (pc)", "NOT FOUND");
+        } else {
+            try {
+                pinpoint.update();
+                telemetry.addData("Pinpoint (pc)", "x=%.1fin  y=%.1fin  hdg=%.1fdeg [%s]",
+                        pinpoint.getPosX(DistanceUnit.INCH),
+                        pinpoint.getPosY(DistanceUnit.INCH),
+                        pinpoint.getHeading(AngleUnit.DEGREES),
+                        pinpoint.getDeviceStatus());
+            } catch (Exception e) {
+                telemetry.addData("Pinpoint (pc)", "ERR: " + e.getMessage());
+            }
+        }
         telemetry.addData("Log (A=save, X=undo)", lastLogStatus);
         telemetry.addData("Saved Shots", recordedShots.size());
 
