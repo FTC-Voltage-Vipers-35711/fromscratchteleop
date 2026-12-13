@@ -3,6 +3,7 @@ package org.firstinspires.ftc.teamcode.pedroPathing;
 import com.bylazar.configurables.annotations.Configurable;
 import com.qualcomm.robotcore.eventloop.opmode.OpMode;
 import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
+import com.qualcomm.robotcore.eventloop.opmode.Disabled;
 import com.qualcomm.robotcore.hardware.PwmControl;
 import com.qualcomm.robotcore.hardware.Servo;
 
@@ -21,6 +22,7 @@ import com.qualcomm.robotcore.hardware.Servo;
  *   Y                 flip direction (SERVO_INVERT)
  */
 @Configurable
+@Disabled
 @TeleOp(name = "Servo Bench", group = "9 Diagnostics")
 public class ServoBench extends OpMode {
     public static final String TAG = "SERVO";

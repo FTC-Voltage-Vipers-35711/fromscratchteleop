@@ -4,6 +4,7 @@ import android.util.Log;
 
 import com.qualcomm.robotcore.eventloop.opmode.LinearOpMode;
 import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
+import com.qualcomm.robotcore.eventloop.opmode.Disabled;
 import com.qualcomm.robotcore.hardware.DcMotor;
 import com.qualcomm.robotcore.hardware.DcMotorEx;
 import com.qualcomm.robotcore.hardware.HardwareMap;
@@ -31,6 +32,7 @@ import java.util.List;
  *
  * pad1 A = run again,  pad1 B = stop.
  */
+@Disabled
 @TeleOp(name = "Port Scan", group = "9 Diagnostics")
 public class PortScan extends LinearOpMode {
     private static final String TAG = "PORTS";

@@ -2,6 +2,7 @@ package org.firstinspires.ftc.teamcode.pedroPathing;
 
 import com.qualcomm.robotcore.eventloop.opmode.OpMode;
 import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
+import com.qualcomm.robotcore.eventloop.opmode.Disabled;
 import com.qualcomm.robotcore.hardware.Servo;
 
 /**
@@ -14,6 +15,7 @@ import com.qualcomm.robotcore.hardware.Servo;
  *   D-pad DOWN          Run all the way DOWN (CLOSED) for FLOWER_MOVE_MS, then stop
  *   D-pad RIGHT / LEFT  Adjust FLOWER_MOVE_MS by +50 ms / -50 ms (updates SimpleCompTeleOp live!)
  */
+@Disabled
 @TeleOp(name = "Flower Bench", group = "9 Diagnostics")
 public class FlowerBench extends OpMode {
 

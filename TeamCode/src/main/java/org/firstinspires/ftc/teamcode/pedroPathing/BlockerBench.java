@@ -2,6 +2,7 @@ package org.firstinspires.ftc.teamcode.pedroPathing;
 
 import com.qualcomm.robotcore.eventloop.opmode.OpMode;
 import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
+import com.qualcomm.robotcore.eventloop.opmode.Disabled;
 import com.qualcomm.robotcore.hardware.Servo;
 import com.qualcomm.robotcore.util.Range;
 
@@ -18,6 +19,7 @@ import com.qualcomm.robotcore.util.Range;
  *   D-pad LEFT          Nudge active position LEFT  (+0.01)
  *   D-pad RIGHT         Nudge active position RIGHT (-0.01)
  */
+@Disabled
 @TeleOp(name = "Blocker Bench", group = "9 Diagnostics")
 public class BlockerBench extends OpMode {
 

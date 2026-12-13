@@ -2,6 +2,7 @@ package org.firstinspires.ftc.teamcode.pedroPathing;
 
 import com.qualcomm.robotcore.eventloop.opmode.LinearOpMode;
 import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
+import com.qualcomm.robotcore.eventloop.opmode.Disabled;
 import com.qualcomm.robotcore.hardware.ColorSensor;
 import com.qualcomm.robotcore.hardware.HardwareDevice;
 import com.qualcomm.robotcore.hardware.NormalizedColorSensor;
@@ -22,6 +23,7 @@ import java.util.List;
  * OpticalDistanceSensor or NormalizedColorSensor, so a mis-named or mis-typed
  * config entry shows up immediately instead of silently reading zero.
  */
+@Disabled
 @TeleOp(name = "I2C Sensor Test", group = "9 Diagnostics")
 public class I2CSensorTest extends LinearOpMode {
 

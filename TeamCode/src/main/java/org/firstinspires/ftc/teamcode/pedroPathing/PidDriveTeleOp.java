@@ -5,6 +5,7 @@ import com.pedropathing.follower.Follower;
 import com.pedropathing.geometry.Pose;
 import com.qualcomm.robotcore.eventloop.opmode.OpMode;
 import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
+import com.qualcomm.robotcore.eventloop.opmode.Disabled;
 
 /**
  * PID-assisted mecanum TeleOp (robot-centric, uses the Pinpoint pose through Pedro's follower).
@@ -30,6 +31,7 @@ import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
  * Everything else here works.
  */
 @Configurable
+@Disabled
 @TeleOp(name = "PID Drive TeleOp", group = "9 Diagnostics")
 public class PidDriveTeleOp extends OpMode {
 

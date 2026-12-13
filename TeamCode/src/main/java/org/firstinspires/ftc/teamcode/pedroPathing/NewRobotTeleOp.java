@@ -9,6 +9,7 @@ import com.qualcomm.hardware.limelightvision.Limelight3A;
 import com.qualcomm.hardware.lynx.LynxModule;
 import com.qualcomm.robotcore.eventloop.opmode.LinearOpMode;
 import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
+import com.qualcomm.robotcore.eventloop.opmode.Disabled;
 import com.qualcomm.robotcore.hardware.CRServo;
 import com.qualcomm.robotcore.hardware.DcMotor;
 import com.qualcomm.robotcore.hardware.DcMotorEx;
@@ -53,6 +54,7 @@ import java.util.List;
  *   Ethernet: limelight (172.29.0.1)
  */
 @Configurable
+@Disabled
 @TeleOp(name = "New Robot TeleOp", group = "1 Match")
 public class NewRobotTeleOp extends LinearOpMode {
 

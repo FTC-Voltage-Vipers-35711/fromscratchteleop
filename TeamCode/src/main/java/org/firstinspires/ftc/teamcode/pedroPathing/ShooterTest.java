@@ -2,6 +2,7 @@ package org.firstinspires.ftc.teamcode.pedroPathing;
 
 import com.qualcomm.robotcore.eventloop.opmode.OpMode;
 import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
+import com.qualcomm.robotcore.eventloop.opmode.Disabled;
 import com.qualcomm.robotcore.hardware.DcMotor;
 
 /**
@@ -12,6 +13,7 @@ import com.qualcomm.robotcore.hardware.DcMotor;
  * Both wheels should spin the SAME way (into the hood). If one blows backwards, flip
  * LimelightAim.SHOOTER_B_REVERSED (this test uses the same flag).
  */
+@Disabled
 @TeleOp(name = "Shooter Test", group = "9 Diagnostics")
 public class ShooterTest extends OpMode {
 

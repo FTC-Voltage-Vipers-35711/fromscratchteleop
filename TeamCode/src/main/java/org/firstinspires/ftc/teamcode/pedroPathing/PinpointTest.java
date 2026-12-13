@@ -5,6 +5,7 @@ import org.firstinspires.ftc.robotcore.external.navigation.AngleUnit;
 import org.firstinspires.ftc.robotcore.external.navigation.DistanceUnit;
 import com.qualcomm.robotcore.eventloop.opmode.OpMode;
 import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
+import com.qualcomm.robotcore.eventloop.opmode.Disabled;
 
 /**
  * Pinpoint cable / comms test. Nothing is commanded: it only reads the odometry computer and says
@@ -18,6 +19,7 @@ import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
  *
  * logcat: PINPOINT_READ once a second, plus PINPOINT_EVENT on every state change.
  */
+@Disabled
 @TeleOp(name = "Pinpoint Test", group = "9 Diagnostics")
 public class PinpointTest extends OpMode {
 

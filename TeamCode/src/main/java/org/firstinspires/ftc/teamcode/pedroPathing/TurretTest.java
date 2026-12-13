@@ -4,6 +4,7 @@ import android.util.Log;
 
 import com.qualcomm.robotcore.eventloop.opmode.OpMode;
 import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
+import com.qualcomm.robotcore.eventloop.opmode.Disabled;
 
 /**
  * Turret wiring test. Nothing is commanded until you press something, so a start-up spin is
@@ -20,6 +21,7 @@ import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
  * continuous-mode servo: 0.0 means full speed, 0.5 means stop. That is exactly why a position
  * command of 0.0 made it run away.
  */
+@Disabled
 @TeleOp(name = "Turret Test", group = "9 Diagnostics")
 public class TurretTest extends OpMode {
 

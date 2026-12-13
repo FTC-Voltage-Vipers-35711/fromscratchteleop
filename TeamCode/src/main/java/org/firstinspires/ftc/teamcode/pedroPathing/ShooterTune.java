@@ -8,6 +8,7 @@ import com.qualcomm.hardware.limelightvision.LLResultTypes;
 import com.qualcomm.hardware.limelightvision.Limelight3A;
 import com.qualcomm.robotcore.eventloop.opmode.OpMode;
 import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
+import com.qualcomm.robotcore.eventloop.opmode.Disabled;
 import com.qualcomm.robotcore.hardware.DcMotor;
 import com.qualcomm.robotcore.hardware.DcMotorEx;
 
@@ -32,6 +33,7 @@ import java.util.List;
  * {@code {distance_in, power}} form and can be pasted into the table as-is.
  */
 @Configurable
+@Disabled
 @TeleOp(name = "Shooter Tune", group = "9 Diagnostics")
 public class ShooterTune extends OpMode {
 

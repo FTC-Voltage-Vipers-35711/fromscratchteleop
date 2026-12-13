@@ -5,6 +5,7 @@ import android.util.Log;
 import com.bylazar.configurables.annotations.Configurable;
 import com.qualcomm.robotcore.eventloop.opmode.OpMode;
 import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
+import com.qualcomm.robotcore.eventloop.opmode.Disabled;
 import com.qualcomm.robotcore.hardware.DcMotor;
 import com.qualcomm.robotcore.hardware.DcMotorEx;
 import org.firstinspires.ftc.robotcore.external.navigation.CurrentUnit;
@@ -32,6 +33,7 @@ import org.firstinspires.ftc.robotcore.external.navigation.CurrentUnit;
  *   adb logcat -s BENCH BENCH_TRACE
  */
 @Configurable
+@Disabled
 @TeleOp(name = "Shot Bench", group = "9 Diagnostics")
 public class ShotBench extends OpMode {
 

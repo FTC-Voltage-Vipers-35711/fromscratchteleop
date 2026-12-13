@@ -4,6 +4,7 @@ import com.pedropathing.follower.Follower;
 import com.pedropathing.geometry.Pose;
 import com.qualcomm.robotcore.eventloop.opmode.OpMode;
 import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
+import com.qualcomm.robotcore.eventloop.opmode.Disabled;
 import com.qualcomm.robotcore.hardware.DcMotorEx;
 
 /**
@@ -15,6 +16,7 @@ import com.qualcomm.robotcore.hardware.DcMotorEx;
  *   turn  L : FL- FR+ BL- BR+      (left side backward, right side forward)
  * Report the numbers shown for each, and which way each wheel physically rolls.
  */
+@Disabled
 @TeleOp(name = "Drive Mix Diagnostic", group = "9 Diagnostics")
 public class DriveMixDiagnostic extends OpMode {
     private static final double P = 0.3;

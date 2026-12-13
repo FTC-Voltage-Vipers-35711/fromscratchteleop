@@ -1,6 +1,7 @@
 package org.firstinspires.ftc.teamcode.pedroPathing;
 
 import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
+import com.qualcomm.robotcore.eventloop.opmode.Disabled;
 
 /**
  * Final match TeleOp, RED alliance.
@@ -9,6 +10,7 @@ import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
  * Everything else lives in {@link CompetitionTeleOp}; this class only pins the alliance so a
  * match cannot be started against the wrong hive.
  */
+@Disabled
 @TeleOp(name = "Red TeleOp", group = "1 Match")
 public class RedTeleOp extends CompetitionTeleOp {
 

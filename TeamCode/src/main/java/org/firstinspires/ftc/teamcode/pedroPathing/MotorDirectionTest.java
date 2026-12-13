@@ -2,6 +2,7 @@ package org.firstinspires.ftc.teamcode.pedroPathing;
 
 import com.qualcomm.robotcore.eventloop.opmode.LinearOpMode;
 import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
+import com.qualcomm.robotcore.eventloop.opmode.Disabled;
 import com.qualcomm.robotcore.hardware.DcMotor;
 import com.qualcomm.robotcore.hardware.DcMotorSimple;
 
@@ -15,6 +16,7 @@ import com.qualcomm.robotcore.hardware.DcMotorSimple;
  * (as if the robot were rolling forward). Report any wheel that turns the other way,
  * or any button that spins a different wheel than the one named.
  */
+@Disabled
 @TeleOp(name = "Motor Direction Test", group = "9 Diagnostics")
 public class MotorDirectionTest extends LinearOpMode {
     private static final double POWER = 0.3;

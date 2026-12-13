@@ -8,6 +8,7 @@ import com.qualcomm.hardware.limelightvision.LLResultTypes;
 import com.qualcomm.hardware.limelightvision.Limelight3A;
 import com.qualcomm.robotcore.eventloop.opmode.OpMode;
 import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
+import com.qualcomm.robotcore.eventloop.opmode.Disabled;
 import com.qualcomm.robotcore.hardware.DcMotor;
 import com.qualcomm.robotcore.hardware.DcMotorEx;
 import com.qualcomm.robotcore.hardware.DcMotorSimple;
@@ -53,6 +54,7 @@ import java.util.Locale;
  *   X                   UNDO last saved shot
  *   Y                   Toggle BLUE / RED alliance tags
  */
+@Disabled
 @TeleOp(name = "Shooter Distance Tuner", group = "9 Tuning")
 public class ShooterTuningOpMode extends OpMode {
 

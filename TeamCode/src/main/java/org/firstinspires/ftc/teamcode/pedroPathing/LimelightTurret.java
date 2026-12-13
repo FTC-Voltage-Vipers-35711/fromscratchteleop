@@ -8,6 +8,7 @@ import com.qualcomm.hardware.limelightvision.LLResultTypes;
 import com.qualcomm.hardware.limelightvision.Limelight3A;
 import com.qualcomm.robotcore.eventloop.opmode.OpMode;
 import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
+import com.qualcomm.robotcore.eventloop.opmode.Disabled;
 
 import java.util.List;
 
@@ -25,6 +26,7 @@ import java.util.List;
  * servo firmware, not this code.
  */
 @Configurable
+@Disabled
 @TeleOp(name = "Limelight Turret", group = "9 Diagnostics")
 public class LimelightTurret extends OpMode {
 
