@@ -82,7 +82,7 @@ public class ShooterTuningOpMode extends OpMode {
     static final double INTAKE_FIRST_OUT       =  1.0;
     static final double INTAKE_SECOND_OUT      = -1.0;
     public static double SHOOT_FEED_SCALE      = 0.80;
-    public static double SHOOT_FINAL_STAGE_PWR = 0.35; // 35% final stage so belts stay on!
+    public static double SHOOT_FINAL_STAGE_PWR = 0.18; // 18% final stage so belts stay on!
 
     public static boolean WAIT_FOR_READY_TO_FEED = true;
 

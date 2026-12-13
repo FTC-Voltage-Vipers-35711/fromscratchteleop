@@ -66,7 +66,7 @@ public final class ShooterCalc {
             {53, 2260},   // MEASURED 2026-12-12 @ 52.7 in (8 shots)
             {58, 2215},   // MEASURED 2026-12-12 @ 57.3-60.8 in (17 shots)
             {64, 2195},   // MEASURED 2026-12-13 closed-loop @ 63.7 in (11 shots, 2186-2207 rpm)
-            {70, 2215},   // MEASURED 2026-12-13 closed-loop @ 70.4 in (10 shots, 2186-2236 rpm)
+            {70, 2280},   // MEASURED 2026-12-13 closed-loop @ 68-72 in (19 shots, 2200-2314 rpm)
             {80, 2320},   // far-range extrapolation
     };
     // Not monotonic on purpose: fixed hood means the near shot needs MORE wheel speed to reach the
