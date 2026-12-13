@@ -73,11 +73,12 @@ public class ShooterTuningOpMode extends OpMode {
     static final double  TURRET_RIGHT        = 0.85;
     static final boolean TURRET_MIRROR_RIGHT = false;
 
-    static final double INTAKE_FIRST_IN   = -1.0;
-    static final double INTAKE_SECOND_IN  =  1.0;
-    static final double INTAKE_FIRST_OUT  =  1.0;
-    static final double INTAKE_SECOND_OUT = -1.0;
-    public static double SHOOT_FEED_SCALE = 0.80; // 20% slower feed while shooting so flywheel recovers
+    static final double INTAKE_FIRST_IN        = -1.0;
+    static final double INTAKE_SECOND_IN       =  1.0;
+    static final double INTAKE_FIRST_OUT       =  1.0;
+    static final double INTAKE_SECOND_OUT      = -1.0;
+    public static double SHOOT_FEED_SCALE      = 0.80;
+    public static double SHOOT_FINAL_STAGE_PWR = 0.35; // 35% final stage so belts stay on!
 
     public static boolean WAIT_FOR_READY_TO_FEED = true;
 
@@ -692,7 +693,7 @@ public class ShooterTuningOpMode extends OpMode {
                 }
                 if (wheelRpm < lastShotMinRpm) lastShotMinRpm = wheelRpm;
                 setBlocker(BLOCKER_OPEN, nowMs);
-                setIntake(INTAKE_FIRST_IN * SHOOT_FEED_SCALE, INTAKE_SECOND_IN * SHOOT_FEED_SCALE);
+                setIntake(INTAKE_FIRST_IN * SHOOT_FEED_SCALE, INTAKE_SECOND_IN * SHOOT_FINAL_STAGE_PWR);
             } else {
                 setBlocker(BLOCKER_CLOSED, nowMs);
                 setIntake(0, 0);

@@ -63,11 +63,12 @@ public class SimpleCompTeleOp extends OpMode {
     public static long   FLOWER_MOVE_MS = 500;  // half a second all the way up/down
 
     // --- Intake Powers (final stage aligned with first stage) ---
-    static final double INTAKE_FIRST_IN   = -1.0;
-    static final double INTAKE_SECOND_IN  =  1.0;
-    static final double INTAKE_FIRST_OUT  =  1.0;
-    static final double INTAKE_SECOND_OUT = -1.0;
-    public static double SHOOT_FEED_SCALE = 0.80; // 20% slower feed while shooting so flywheel recovers
+    static final double INTAKE_FIRST_IN         = -1.0;
+    static final double INTAKE_SECOND_IN        =  1.0;
+    static final double INTAKE_FIRST_OUT        =  1.0;
+    static final double INTAKE_SECOND_OUT       = -1.0;
+    public static double SHOOT_FEED_SCALE       = 0.80; // stage 1 power during shooting
+    public static double SHOOT_FINAL_STAGE_PWR  = 0.35; // final stage capped at 35% so belts stay on!
 
     // Holds blocker closed & intake off until shooter RPM + turret aim are ready (0.9s spinup law)
     public static boolean WAIT_FOR_READY_TO_FEED = true;
@@ -532,7 +533,7 @@ public class SimpleCompTeleOp extends OpMode {
 
             if (speedReady && turretReady) {
                 setBlocker(BLOCKER_OPEN, nowMs);
-                setIntake(INTAKE_FIRST_IN * SHOOT_FEED_SCALE, INTAKE_SECOND_IN * SHOOT_FEED_SCALE);
+                setIntake(INTAKE_FIRST_IN * SHOOT_FEED_SCALE, INTAKE_SECOND_IN * SHOOT_FINAL_STAGE_PWR);
                 telemetry.addData("Mode", "SHOOTING (blasting!)");
             } else {
                 setBlocker(BLOCKER_CLOSED, nowMs);
